@@ -11,13 +11,9 @@ test('buildVisionRequest: endpoint, header, modello, immagine, schema', () => {
   expect(req.url).toBe('https://api.anthropic.com/v1/messages');
   expect(req.method).toBe('post');
   expect(req.muteHttpExceptions).toBe(true);
-  expect(req.headers).toEqual({
-    'x-api-key': 'sk-test', 'anthropic-version': '2026-10-21', 'content-type': 'application/json',
-    'anthropic-beta': 'server-side-fallback-2026-07-01',
-  });
+  expect(req.headers).toEqual({ 'x-api-key': 'sk-test', 'anthropic-version': '2026-10-21', 'content-type': 'application/json' });
   const body = JSON.parse(req.payload);
   expect(body.model).toBe('claude-sonnet-5-5');
-  expect(body.fallbacks).toBe('default');
   const content = body.messages[0].content;
   expect(content[0]).toEqual({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'BASE64DATA' } });
   expect(content[1].type).toBe('text');
@@ -26,7 +22,28 @@ test('buildVisionRequest: endpoint, header, modello, immagine, schema', () => {
   expect(schema.required).toEqual(['title', 'author', 'publisher']);
   expect(schema.additionalProperties).toBe(false);
   expect(body).not.toHaveProperty('temperature');
+});
+
+test('con un modello diverso (es. Opus impostato dal manutentore) resta il fallback lato server', () => {
+  const req = buildVisionRequest('B64', { ...cfg, modelVision: 'claude-opus-5-5' });
+  const body = JSON.parse(req.payload);
   expect(body).not.toHaveProperty('thinking');
+  expect(body.fallbacks).toBe('default');
+  expect(req.headers['anthropic-beta']).toBe('server-side-fallback-2026-07-01');
+});
+
+test('vision senza ragionamento (più veloce): Sonnet 5.5 usa thinking between_tools, senza fallbacks', () => {
+  const req = buildVisionRequest('B64', cfg);
+  const body = JSON.parse(req.payload);
+  expect(body.thinking).toEqual({ type: 'between_tools' });
+  expect(body).not.toHaveProperty('fallbacks');
+  expect(req.headers).not.toHaveProperty('anthropic-beta');
+  expect(body.max_tokens).toBeLessThanOrEqual(512);
+});
+
+test('trama con Haiku 5.5 senza ragionamento (thinking disabled)', () => {
+  const body = JSON.parse(buildPlotRequest({ title: 'T' }, cfg).payload);
+  expect(body.thinking).toEqual({ type: 'disabled' });
 });
 
 test('buildPlotRequest usa il modello testo e la descrizione grezza', () => {

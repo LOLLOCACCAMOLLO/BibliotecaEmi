@@ -2,6 +2,7 @@
 import { BrowserMultiFormatReader } from '@zxing/browser';
 import { BarcodeFormat, DecodeHintType } from '@zxing/library';
 import { frameMetrics, SteadinessTracker } from './cover-detector.js';
+import { chooseBackCamera, videoConstraints, focusConstraints } from './camera.js';
 
 const HINT_MSG = {
   code: 'Inquadra il codice a barre sul retro',
@@ -30,7 +31,7 @@ export function mountScanView(container, handlers, opts = {}) {
   let paused = false;
   let stopped = false;
   let prevGray = null;
-  const tracker = opts.tracker ?? new SteadinessTracker();
+  const tracker = opts.tracker ?? new SteadinessTracker({ steadyMs: 500 });
 
   container.innerHTML = '';
   const root = h('div', { class: 'scan' });
@@ -63,7 +64,7 @@ export function mountScanView(container, handlers, opts = {}) {
 
   function captureJpeg() {
     const vw = video.videoWidth, vh = video.videoHeight;
-    const scale = Math.min(1, 1024 / Math.max(vw, vh));
+    const scale = Math.min(1, 768 / Math.max(vw, vh)); // basta per leggere titolo e autore, e viaggia più veloce
     big.width = Math.round(vw * scale);
     big.height = Math.round(vh * scale);
     big.getContext('2d').drawImage(video, 0, 0, big.width, big.height);
@@ -90,7 +91,10 @@ export function mountScanView(container, handlers, opts = {}) {
     stopDetectors();
     if (stopped || !stream) return;
     if (mode === 'code') {
-      const hints = new Map([[DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A]]]);
+      const hints = new Map([
+        [DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A]],
+        [DecodeHintType.TRY_HARDER, true],
+      ]);
       const reader = new BrowserMultiFormatReader(hints);
       controls = await reader.decodeFromVideoElement(video, (result) => {
         if (result && !paused) {
@@ -115,9 +119,35 @@ export function mountScanView(container, handlers, opts = {}) {
     startDetectors();
   }
 
+  const open = (deviceId) => navigator.mediaDevices.getUserMedia({ video: videoConstraints(deviceId), audio: false });
+
+  /** Apre la fotocamera posteriore principale (non grandangolare/macro), Full HD, fuoco continuo. */
+  async function openBestCamera() {
+    let s = await open();
+    try {
+      // Le etichette delle fotocamere sono leggibili solo dopo il permesso: per questo si apre prima la predefinita.
+      const best = chooseBackCamera(await navigator.mediaDevices.enumerateDevices());
+      const current = s.getVideoTracks()[0]?.getSettings?.().deviceId;
+      if (best && best !== current) {
+        s.getTracks().forEach((t) => t.stop());
+        try {
+          s = await open(best);
+        } catch {
+          s = await open(); // quella scelta non si apre: si torna alla predefinita
+        }
+      }
+    } catch {
+      /* enumerateDevices non disponibile: si tiene la predefinita */
+    }
+    const track = s.getVideoTracks()[0];
+    const focus = focusConstraints(track?.getCapabilities?.());
+    if (focus) await track.applyConstraints(focus).catch(() => {});
+    return s;
+  }
+
   async function start() {
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+      stream = await openBestCamera();
       if (stopped) { stream.getTracks().forEach((t) => t.stop()); return; }
       video.srcObject = stream;
       await video.play().catch(() => {});

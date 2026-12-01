@@ -15,15 +15,30 @@ const PLOT_MAX = 300;
 /** Modelli con fallback lato server (beta) per le risposte di rifiuto. */
 const FALLBACK_MODELS = /^claude-(sonnet-5-5|opus-5-5|opus-5|fable-5-[12])$/;
 
-function request(model, content, schema, cfg) {
+/**
+ * Ragionamento spento dove il modello lo permette: leggere una copertina o riassumere una trama
+ * non ne ha bisogno, e senza la risposta arriva in pochi secondi in meno.
+ * Sonnet 5.5 rifiuta "disabled" e usa "between_tools"; Haiku 5.5 accetta "disabled" (effort ≤ high).
+ */
+function thinkingFor(model) {
+  if (/^claude-sonnet-5-5$/.test(model)) return { type: 'between_tools' };
+  if (/^claude-haiku-5-5$/.test(model)) return { type: 'disabled' };
+  return null; // altri modelli: comportamento predefinito
+}
+
+function request(model, content, schema, cfg, { maxTokens = 2048 } = {}) {
   const headers = { 'x-api-key': cfg.apiKey, 'anthropic-version': '2026-10-21', 'content-type': 'application/json' };
+  const thinking = thinkingFor(model);
   const body = {
     model,
-    max_tokens: 2048,
+    max_tokens: thinking ? maxTokens : 2048,
     output_config: { effort: 'low', format: { type: 'json_schema', schema } },
     messages: [{ role: 'user', content }],
   };
-  if (FALLBACK_MODELS.test(model)) {
+  if (thinking) body.thinking = thinking;
+  // Il fallback lato server rimanda la stessa richiesta a un altro modello, che potrebbe non
+  // accettare "between_tools": lo si usa solo quando il ragionamento è quello predefinito.
+  if (!thinking && FALLBACK_MODELS.test(model)) {
     headers['anthropic-beta'] = 'server-side-fallback-2026-07-01';
     body.fallbacks = 'default';
   }
@@ -74,6 +89,7 @@ export function buildVisionRequest(imageBase64, cfg) {
     ],
     objectSchema({ title: { type: 'string' }, author: { type: 'string' }, publisher: { type: 'string' } }),
     cfg,
+    { maxTokens: 400 },
   );
 }
 
