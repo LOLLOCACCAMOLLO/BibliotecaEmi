@@ -2,7 +2,7 @@
 import { BrowserMultiFormatReader } from '@zxing/browser';
 import { BarcodeFormat, DecodeHintType } from '@zxing/library';
 import { frameMetrics, SteadinessTracker } from './cover-detector.js';
-import { chooseBackCamera, videoConstraints, focusConstraints } from './camera.js';
+import { chooseBackCamera, videoConstraints, focusConstraints, nextCamera, describeCamera } from './camera.js';
 
 const HINT_MSG = {
   code: 'Inquadra il codice a barre sul retro',
@@ -40,11 +40,14 @@ export function mountScanView(container, handlers, opts = {}) {
   const frame = h('div', { class: 'frame' });
   const msg = h('div', { class: 'msg' }, HINT_MSG.code);
   const manual = h('button', { type: 'button', class: 'manual' }, 'Inserisci a mano');
+  const switchLens = h('button', { type: 'button', class: 'lens' }, '🔄 Cambia obiettivo');
+  const infoBtn = h('button', { type: 'button', class: 'info', 'aria-label': 'Informazioni fotocamera' }, 'ⓘ');
+  const diag = h('div', { class: 'diag', hidden: '' });
   const sw = h('div', { class: 'mode-switch', role: 'tablist' });
   const btnCode = h('button', { type: 'button', class: 'on' }, 'Codice');
   const btnCover = h('button', { type: 'button' }, 'Copertina');
   sw.append(btnCode, btnCover);
-  root.append(video, frame, msg, manual, sw);
+  root.append(video, frame, msg, manual, switchLens, infoBtn, diag, sw);
   container.append(root);
 
   const small = document.createElement('canvas');
@@ -120,13 +123,24 @@ export function mountScanView(container, handlers, opts = {}) {
   }
 
   const open = (deviceId) => navigator.mediaDevices.getUserMedia({ video: videoConstraints(deviceId), audio: false });
+  const LENS_KEY = 'appLibri.camera';
+  const savedLens = () => { try { return localStorage.getItem(LENS_KEY); } catch { return null; } };
+  const saveLens = (id) => { try { localStorage.setItem(LENS_KEY, id); } catch { /* non essenziale */ } };
 
-  /** Apre la fotocamera posteriore principale (non grandangolare/macro), Full HD, fuoco continuo. */
+  async function applyFocus(s) {
+    const track = s.getVideoTracks()[0];
+    const focus = focusConstraints(track?.getCapabilities?.());
+    if (focus) await track.applyConstraints(focus).catch(() => {});
+  }
+
+  /** Apre l'obiettivo scelto in passato dall'utente, altrimenti la posteriore principale, Full HD, fuoco continuo. */
   async function openBestCamera() {
     let s = await open();
     try {
       // Le etichette delle fotocamere sono leggibili solo dopo il permesso: per questo si apre prima la predefinita.
-      const best = chooseBackCamera(await navigator.mediaDevices.enumerateDevices());
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const saved = savedLens();
+      const best = saved && devices.some((d) => d.deviceId === saved) ? saved : chooseBackCamera(devices);
       const current = s.getVideoTracks()[0]?.getSettings?.().deviceId;
       if (best && best !== current) {
         s.getTracks().forEach((t) => t.stop());
@@ -139,10 +153,45 @@ export function mountScanView(container, handlers, opts = {}) {
     } catch {
       /* enumerateDevices non disponibile: si tiene la predefinita */
     }
-    const track = s.getVideoTracks()[0];
-    const focus = focusConstraints(track?.getCapabilities?.());
-    if (focus) await track.applyConstraints(focus).catch(() => {});
+    await applyFocus(s);
     return s;
+  }
+
+  /** Testo del pannello ⓘ: versione dell'app, obiettivo in uso e tutte le fotocamere. */
+  async function refreshDiag() {
+    const track = stream?.getVideoTracks()[0];
+    const version = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'sviluppo';
+    const lines = [`Versione app: ${version}`];
+    if (track) {
+      lines.push(`In uso: ${describeCamera({ label: track.label, settings: track.getSettings?.(), capabilities: track.getCapabilities?.() })}`);
+    }
+    try {
+      const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+      lines.push(`Fotocamere (${devices.length}):`, ...devices.map((d) => `• ${d.label || '(senza nome)'}`));
+    } catch { /* non disponibile */ }
+    diag.textContent = lines.join('\n');
+  }
+
+  async function changeLens() {
+    if (!stream) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const current = stream.getVideoTracks()[0]?.getSettings?.().deviceId;
+      const next = nextCamera(devices, current);
+      if (!next) { setMessage('C\'è un solo obiettivo disponibile'); return; }
+      stopDetectors();
+      stream.getTracks().forEach((t) => t.stop());
+      stream = await open(next);
+      await applyFocus(stream);
+      saveLens(next);
+      video.srcObject = stream;
+      await video.play().catch(() => {});
+      setMessage(`Obiettivo: ${stream.getVideoTracks()[0]?.label || 'cambiato'}`);
+      if (!diag.hidden) refreshDiag();
+      await startDetectors();
+    } catch (err) {
+      showPermissionProblem(err);
+    }
   }
 
   async function start() {
@@ -174,6 +223,11 @@ export function mountScanView(container, handlers, opts = {}) {
   btnCode.addEventListener('click', () => setMode('code'));
   btnCover.addEventListener('click', () => setMode('cover'));
   manual.addEventListener('click', () => handlers.onManual());
+  switchLens.addEventListener('click', () => changeLens());
+  infoBtn.addEventListener('click', () => {
+    diag.hidden = !diag.hidden;
+    if (!diag.hidden) refreshDiag();
+  });
 
   start();
 

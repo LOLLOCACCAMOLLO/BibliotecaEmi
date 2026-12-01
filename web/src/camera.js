@@ -23,6 +23,27 @@ export function chooseBackCamera(devices) {
   return main ? main.deviceId : null;
 }
 
+/** Fotocamera successiva per il pulsante "Cambia obiettivo": solo le posteriori, se riconoscibili. */
+export function nextCamera(devices, currentId) {
+  const videos = (devices ?? []).filter((d) => d.kind === 'videoinput');
+  const back = videos.filter((d) => BACK.test(d.label ?? '') && !FRONT.test(d.label ?? ''));
+  const pool = back.length ? back : videos;
+  if (pool.length < 2) return null;
+  const i = pool.findIndex((d) => d.deviceId === currentId);
+  return pool[(i + 1) % pool.length].deviceId;
+}
+
+/** Riga diagnostica sull'obiettivo in uso. */
+export function describeCamera({ label, settings, capabilities }) {
+  const s = settings ?? {};
+  const modes = capabilities?.focusMode;
+  return [
+    label || '(senza nome)',
+    `${s.width ?? '?'}×${s.height ?? '?'}`,
+    `fuoco: ${s.focusMode ?? '?'} (disponibili: ${Array.isArray(modes) && modes.length ? modes.join(', ') : 'nessuna informazione'})`,
+  ].join(' · ');
+}
+
 /** Vincoli video: Full HD ideale (più dettaglio per codici piccoli). */
 export function videoConstraints(deviceId) {
   const size = { width: { ideal: 1920 }, height: { ideal: 1080 } };

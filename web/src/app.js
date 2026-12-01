@@ -127,7 +127,9 @@ const tabs = {
         <input id="secret" type="password" autocomplete="off">
         <div class="actions"><button class="btn" type="submit">Salva</button></div>
         <p class="muted" id="saved" hidden></p>
-      </form>`;
+      </form>
+      <p class="muted" id="version"></p>`;
+    el.querySelector('#version').textContent = `Versione app: ${typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'sviluppo'}`;
     el.querySelector('#backendUrl').value = s.backendUrl;
     el.querySelector('#secret').value = s.secret;
     el.querySelector('form').addEventListener('submit', async (e) => {
