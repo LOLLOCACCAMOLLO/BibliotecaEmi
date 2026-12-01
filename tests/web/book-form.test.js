@@ -1,0 +1,202 @@
+// @vitest-environment jsdom
+import { renderBookForm } from '../../web/src/book-form.js';
+import { ApiError } from '../../web/src/api.js';
+import { emptyBook, EDITABLE_KEYS } from '../../shared/fields.js';
+
+function draft(book, status = {}) {
+  const st = Object.fromEntries(EDITABLE_KEYS.map((k) => [k, 'missing']));
+  return { book: { ...emptyBook(), ...book }, status: { ...st, ...status } };
+}
+const base = () => draft(
+  { title: 'Il nome della rosa', author: 'Umberto Eco', isbn: '9788845292613', publisher: 'Bompiani', dewey: '853.914', source: 'ISBN+GoogleBooks' },
+  { title: 'archive', author: 'archive', isbn: 'archive', publisher: 'archive', dewey: 'ai' },
+);
+
+function mount(d = base(), opts = {}) {
+  document.body.innerHTML = '<div id="c"></div>';
+  const el = document.getElementById('c');
+  const deps = {
+    call: vi.fn(async (action, p) => (action === 'save' ? { book: { ...p.book, id: p.book.id || 'new' } } : {})),
+    upsertLocal: vi.fn(),
+    removeLocal: vi.fn(),
+    confirm: vi.fn(() => true),
+  };
+  const onDone = vi.fn();
+  const api = renderBookForm(el, d, { genres: ['Romanzo', 'Saggio'], mode: 'new', onDone, deps, ...opts });
+  return { el, deps, onDone, api };
+}
+const field = (el, key) => el.querySelector(`.field[data-key="${key}"]`);
+const input = (el, key) => field(el, key).querySelector('input, textarea, select');
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+test('classi di stato: ai → suggested, missing → missing con "da inserire", archive → nessuna', () => {
+  const { el } = mount();
+  expect(field(el, 'dewey').classList.contains('suggested')).toBe(true);
+  expect(field(el, 'edition').classList.contains('missing')).toBe(true);
+  expect(input(el, 'edition').placeholder).toBe('da inserire');
+  expect(field(el, 'publisher').className).toBe('field');
+});
+
+test('badge: ISBN o copertina', () => {
+  expect(mount().el.querySelector('.badge').textContent).toBe('✓ Trovato con ISBN');
+  const d = base(); d.book.source = 'Copertina+SBN';
+  expect(mount(d).el.querySelector('.badge').textContent).toBe('Riconosciuto dalla copertina');
+});
+
+test('modificare un campo suggerito lo rende "manual" e toglie la classe', () => {
+  const { el } = mount();
+  input(el, 'dewey').value = '853.92';
+  input(el, 'dewey').dispatchEvent(new Event('input'));
+  expect(field(el, 'dewey').classList.contains('suggested')).toBe(false);
+});
+
+test('Genere è una select con i generi', () => {
+  const { el } = mount();
+  const sel = input(el, 'genre');
+  expect(sel.tagName).toBe('SELECT');
+  expect([...sel.options].map((o) => o.value)).toEqual(['', 'Romanzo', 'Saggio']);
+});
+
+test('un genere non in elenco resta selezionabile', () => {
+  const d = base(); d.book.genre = 'Vecchio genere'; d.status.genre = 'archive';
+  const { el } = mount(d);
+  expect(input(el, 'genre').value).toBe('Vecchio genere');
+});
+
+test('Salva: call save con book, suggested non modificati e copertina; poi upsertLocal e onDone', async () => {
+  const { el, deps, onDone } = mount(base(), { coverImageBase64: 'JPEG' });
+  input(el, 'edition').value = 'Prima edizione';
+  input(el, 'edition').dispatchEvent(new Event('input'));
+  el.querySelector('button.save').click();
+  await flush();
+  const [action, payload] = deps.call.mock.calls[0];
+  expect(action).toBe('save');
+  expect(payload.book.edition).toBe('Prima edizione');
+  expect(payload.book.title).toBe('Il nome della rosa');
+  expect(payload.suggested).toEqual(['dewey']);
+  expect(payload.coverImageBase64).toBe('JPEG');
+  expect(deps.upsertLocal).toHaveBeenCalledWith(expect.objectContaining({ id: 'new' }));
+  expect(onDone).toHaveBeenCalled();
+});
+
+test('Salva con rete assente: scheda resta compilata, errore, pulsante riattivato', async () => {
+  const { el, deps, onDone } = mount();
+  deps.call.mockImplementation(async () => { throw new ApiError('NETWORK', 'Nessuna connessione: riprova'); });
+  input(el, 'edition').value = 'II';
+  input(el, 'edition').dispatchEvent(new Event('input'));
+  el.querySelector('button.save').click();
+  await flush();
+  expect(el.querySelector('.error').textContent).toBe('Nessuna connessione: riprova');
+  expect(input(el, 'edition').value).toBe('II');
+  expect(el.querySelector('button.save').disabled).toBe(false);
+  expect(onDone).not.toHaveBeenCalled();
+});
+
+test('Salva senza titolo → errore, nessuna chiamata', async () => {
+  const d = base(); d.book.title = '';
+  const { el, deps } = mount(d);
+  el.querySelector('button.save').click();
+  await flush();
+  expect(deps.call).not.toHaveBeenCalled();
+  expect(el.querySelector('.error').textContent).toBe('Il titolo è obbligatorio');
+});
+
+test('applyEnrichment aggiorna solo i campi non toccati', () => {
+  const { el, api } = mount();
+  input(el, 'genre').value = 'Saggio';
+  input(el, 'genre').dispatchEvent(new Event('change'));
+  const enriched = base();
+  enriched.book.genre = 'Romanzo'; enriched.status.genre = 'ai';
+  enriched.book.plot = 'Trama breve.'; enriched.status.plot = 'ai';
+  api.applyEnrichment(enriched);
+  expect(input(el, 'genre').value).toBe('Saggio');
+  expect(input(el, 'plot').value).toBe('Trama breve.');
+  expect(field(el, 'plot').classList.contains('suggested')).toBe(true);
+});
+
+test('Elimina (edit): "Sei sicuro?" → remove, removeLocal, onDone', async () => {
+  const d = base(); d.book.id = 'b1';
+  const { el, deps, onDone } = mount(d, { mode: 'edit' });
+  el.querySelector('button.delete').click();
+  await flush();
+  expect(deps.confirm).toHaveBeenCalledWith('Sei sicuro?');
+  expect(deps.call).toHaveBeenCalledWith('remove', { id: 'b1' });
+  expect(deps.removeLocal).toHaveBeenCalledWith('b1');
+  expect(onDone).toHaveBeenCalled();
+});
+
+test('Elimina annullato: non succede nulla', async () => {
+  const d = base(); d.book.id = 'b1';
+  const { el, deps, onDone } = mount(d, { mode: 'edit' });
+  deps.confirm.mockReturnValue(false);
+  el.querySelector('button.delete').click();
+  await flush();
+  expect(deps.call).not.toHaveBeenCalled();
+  expect(onDone).not.toHaveBeenCalled();
+});
+
+test('in modalità new non c\'è Elimina; il pulsante dice "Salva in biblioteca"', () => {
+  const { el } = mount();
+  expect(el.querySelector('button.delete')).toBeNull();
+  expect(el.querySelector('button.save').textContent).toBe('Salva in biblioteca');
+});
+
+test('in modalità edit i campi già confermati non sono più gialli; la colonna d\'origine resta', async () => {
+  const book = { ...base().book, id: 'b1', suggested: 'Classificazione Dewey, Genere' };
+  const { el, deps } = mount({ book, status: {} }, { mode: 'edit' });
+  expect(field(el, 'dewey').classList.contains('suggested')).toBe(false);
+  input(el, 'genre').value = 'Saggio';
+  input(el, 'genre').dispatchEvent(new Event('change'));
+  el.querySelector('button.save').click();
+  await flush();
+  expect(deps.call.mock.calls[0][1].suggested).toEqual(['dewey']); // genere corretto a mano: non più "da AI"
+});
+
+test('nuovo libro: lo stesso newId a ogni tentativo di salvataggio', async () => {
+  const { el, deps } = mount();
+  deps.call.mockImplementationOnce(async () => { throw new ApiError('NETWORK', 'Nessuna connessione: riprova'); });
+  el.querySelector('button.save').click();
+  await flush();
+  el.querySelector('button.save').click();
+  await flush();
+  const [first, second] = deps.call.mock.calls.map(([, p]) => p.newId);
+  expect(first).toMatch(/^[0-9a-f-]{36}$/);
+  expect(second).toBe(first);
+});
+
+test('il tasto Invio in un campo passa al successivo e non salva', () => {
+  const { el, deps } = mount();
+  const author = input(el, 'author');
+  author.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  expect(deps.call).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(input(el, 'isbn'));
+});
+
+function mountWithOwned(extraOpts = {}) {
+  document.body.innerHTML = '<div id="c"></div>';
+  const el = document.getElementById('c');
+  const deps = {
+    call: vi.fn(async (a, p) => ({ book: { ...p.book, id: 'n' } })),
+    upsertLocal: vi.fn(), removeLocal: vi.fn(),
+    confirm: vi.fn(() => false),
+    findOwned: vi.fn(() => ({ id: 'old', title: 'Il nome della rosa' })),
+  };
+  renderBookForm(el, base(), { genres: [], mode: 'new', onDone: vi.fn(), deps, ...extraOpts });
+  return { el, deps };
+}
+
+test('nuovo libro già in biblioteca: chiede conferma prima di salvare', async () => {
+  const { el, deps } = mountWithOwned();
+  el.querySelector('button.save').click();
+  await flush();
+  expect(deps.confirm).toHaveBeenCalledWith('Hai già questo libro in biblioteca. Salvarlo comunque?');
+  expect(deps.call).not.toHaveBeenCalled();
+});
+
+test('dopo "Aggiungi comunque" (allowDuplicate) non chiede di nuovo', async () => {
+  const { el, deps } = mountWithOwned({ allowDuplicate: true });
+  el.querySelector('button.save').click();
+  await flush();
+  expect(deps.confirm).not.toHaveBeenCalled();
+  expect(deps.call).toHaveBeenCalled();
+});

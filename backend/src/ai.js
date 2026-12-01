@@ -1,0 +1,138 @@
+// Richieste e parsing delle risposte Claude (HTTP grezzo da Apps Script).
+
+export class AiError extends Error {
+  /** @param {{unreadable?: boolean}} [opts] unreadable: l'AI funziona ma il titolo non si legge */
+  constructor(message, opts = {}) {
+    super(message);
+    this.name = 'AiError';
+    this.unreadable = Boolean(opts.unreadable);
+  }
+}
+
+const API_URL = 'https://api.anthropic.com/v1/messages';
+const PLOT_MAX = 300;
+
+/** Modelli con fallback lato server (beta) per le risposte di rifiuto. */
+const FALLBACK_MODELS = /^claude-(sonnet-5-5|opus-5-5|opus-5|fable-5-[12])$/;
+
+function request(model, content, schema, cfg) {
+  const headers = { 'x-api-key': cfg.apiKey, 'anthropic-version': '2026-10-21', 'content-type': 'application/json' };
+  const body = {
+    model,
+    max_tokens: 2048,
+    output_config: { effort: 'low', format: { type: 'json_schema', schema } },
+    messages: [{ role: 'user', content }],
+  };
+  if (FALLBACK_MODELS.test(model)) {
+    headers['anthropic-beta'] = 'server-side-fallback-2026-07-01';
+    body.fallbacks = 'default';
+  }
+  return { url: API_URL, method: 'post', headers, payload: JSON.stringify(body), muteHttpExceptions: true };
+}
+
+const objectSchema = (properties) => ({
+  type: 'object',
+  properties,
+  required: Object.keys(properties),
+  additionalProperties: false,
+});
+
+/** Estrae il JSON della risposta, o lancia AiError. */
+function readJson(status, json) {
+  if (status !== 200) throw new AiError(`AI HTTP ${status}`);
+  if (!json || json.stop_reason === 'refusal') throw new AiError('AI: richiesta rifiutata');
+  const block = (json.content ?? []).find((b) => b.type === 'text');
+  if (!block) throw new AiError('AI: risposta senza testo');
+  try {
+    return JSON.parse(block.text);
+  } catch {
+    throw new AiError('AI: JSON non valido');
+  }
+}
+
+const s = (v) => (typeof v === 'string' ? v.trim() : '');
+
+const bookContext = (book) =>
+  [
+    `Titolo: ${s(book.title)}`,
+    book.author && `Autore: ${s(book.author)}`,
+    book.publisher && `Editore: ${s(book.publisher)}`,
+    book.year && `Anno: ${s(book.year)}`,
+  ].filter(Boolean).join('\n');
+
+export function buildVisionRequest(imageBase64, cfg) {
+  return request(
+    cfg.modelVision,
+    [
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: imageBase64 } },
+      {
+        type: 'text',
+        text:
+          'Leggi la copertina o il frontespizio di questo libro. Restituisci titolo (con sottotitolo), ' +
+          'autore ed editore esattamente come stampati; stringa vuota se non leggibili. Non indovinare.',
+      },
+    ],
+    objectSchema({ title: { type: 'string' }, author: { type: 'string' }, publisher: { type: 'string' } }),
+    cfg,
+  );
+}
+
+export function parseVisionResponse(status, json) {
+  const r = readJson(status, json);
+  const out = { title: s(r.title), author: s(r.author), publisher: s(r.publisher) };
+  if (!out.title) throw new AiError('AI: titolo non leggibile', { unreadable: true });
+  return out;
+}
+
+export function buildPlotRequest(book, cfg) {
+  const source = s(book.plot)
+    ? `Descrizione ufficiale:\n${s(book.plot)}`
+    : 'Non c\'è una descrizione ufficiale: usa solo ciò che sai con certezza di questo libro; se non lo conosci restituisci stringa vuota.';
+  return request(
+    cfg.modelText,
+    [{
+      type: 'text',
+      text:
+        `${bookContext(book)}\n\n${source}\n\n` +
+        `Scrivi la trama in italiano in al massimo 3 righe (massimo ${PLOT_MAX} caratteri). Non inventare nulla.`,
+    }],
+    objectSchema({ plot: { type: 'string' } }),
+    cfg,
+  );
+}
+
+/** Accorcia un testo a PLOT_MAX caratteri sull'ultimo spazio. */
+export function clipPlot(text) {
+  const plot = s(text);
+  if (plot.length <= PLOT_MAX) return plot;
+  const cut = plot.slice(0, PLOT_MAX - 1);
+  const i = cut.lastIndexOf(' ');
+  return (i > 0 ? cut.slice(0, i) : cut) + '…';
+}
+
+export function parsePlotResponse(status, json) {
+  return { plot: clipPlot(readJson(status, json).plot) };
+}
+
+export function buildClassifyRequest(book, genres, cfg) {
+  return request(
+    cfg.modelVision,
+    [{
+      type: 'text',
+      text:
+        `${bookContext(book)}\n\n` +
+        'Indica la Classificazione Decimale Dewey più specifica possibile per questo libro (es. 853.914) ' +
+        `e il genere scelto SOLO da quest'elenco: ${genres.join(', ')}. ` +
+        'Usa stringa vuota per ciò di cui non sei sicuro.',
+    }],
+    objectSchema({ dewey: { type: 'string' }, genre: { type: 'string', enum: [...genres, ''] } }),
+    cfg,
+  );
+}
+
+export function parseClassifyResponse(status, json, genres) {
+  const r = readJson(status, json);
+  const dewey = /^\d{3}(\.\d+)?$/.test(s(r.dewey)) ? s(r.dewey) : '';
+  const genre = genres.includes(s(r.genre)) ? s(r.genre) : '';
+  return { dewey, genre };
+}

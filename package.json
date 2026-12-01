@@ -1,0 +1,23 @@
+{
+  "name": "app-libri",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "dev": "vite",
+    "build:web": "vite build",
+    "build:backend": "node backend/build.mjs"
+  },
+  "devDependencies": {
+    "@google/clasp": "^2.5.0",
+    "esbuild": "^0.24.2",
+    "jsdom": "^25.0.1",
+    "vite": "^5.4.21",
+    "vitest": "^2.1.9"
+  },
+  "dependencies": {
+    "@zxing/browser": "^0.1.5",
+    "@zxing/library": "^0.21.3"
+  }
+}

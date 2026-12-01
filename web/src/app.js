@@ -1,0 +1,171 @@
+// Shell dell'app: tab Biblioteca / Scansiona / Impostazioni.
+import { getSettings, saveSettings } from './settings.js';
+import { call } from './api.js';
+import { loadCatalog, refreshCatalog, findOwnedLocal } from './catalog-cache.js';
+import { renderLibrary } from './library-view.js';
+import { renderBookForm } from './book-form.js';
+import { createScanFlow } from './scan-flow.js';
+import { mountScanView } from './scan-view.js';
+import { EDITABLE_KEYS, emptyBook } from '../../shared/fields.js';
+
+const view = () => document.getElementById('view');
+let onLeave = null;
+/** Hook della tab attiva per quando l'app va in background / torna visibile. */
+let visibility = null;
+/** Ricerca, ordinamento e scorrimento della biblioteca, conservati tra una scheda e l'altra. */
+const libraryState = {};
+
+function h(tag, attrs = {}, text) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+function openBook(el, book, back) {
+  window.scrollTo?.(0, 0);
+  renderBookForm(el, { book, status: {} }, { genres: loadCatalog().genres, mode: 'edit', onDone: back });
+}
+
+function manualDraft() {
+  const status = Object.fromEntries(EDITABLE_KEYS.map((k) => [k, 'missing']));
+  return { book: { ...emptyBook(), source: 'Manuale' }, status };
+}
+
+const tabs = {
+  library(el) {
+    const back = () => showTab('library');
+    const lib = renderLibrary(el, { books: loadCatalog().books, onOpen: (b) => openBook(el, b, back), state: libraryState });
+    let alive = true;
+    refreshCatalog().then((c) => { if (alive) lib.setBooks(c.books); });
+    return () => { alive = false; };
+  },
+
+  scan(el) {
+    let camera = null;
+    const backToScan = () => showTab('scan');
+
+    const panel = (...children) => {
+      camera?.stop();
+      camera = null;
+      el.innerHTML = '';
+      const box = h('div', { class: 'notice' });
+      box.append(...children);
+      el.append(box);
+      return box;
+    };
+    const button = (label, cls, fn) => {
+      const b = h('button', { type: 'button', class: `btn ${cls}` }, label);
+      b.addEventListener('click', fn);
+      return b;
+    };
+
+    const ui = {
+      showBusy(message) {
+        if (camera) { camera.pause(); camera.setMessage(message); }
+        else panel(h('p', {}, message));
+      },
+      showError(message) {
+        if (camera) camera.setMessage(message, 'error');
+        else panel(h('p', { class: 'error' }, message), button('Torna alla scansione', '', backToScan));
+      },
+      resumeScanning() {
+        if (camera) setTimeout(() => camera?.resume(), 2000);
+      },
+      showOwned(book, { onAddAnyway }) {
+        panel(
+          h('h1', {}, "Ce l'hai già"),
+          h('p', {}, [book.title, book.author].filter(Boolean).join(' — ')),
+          button('Apri scheda', '', () => openBook(el, book, backToScan)),
+          button('Aggiungi comunque', 'secondary', () => onAddAnyway()),
+          button('Scansiona un altro', 'secondary', backToScan),
+        );
+      },
+      showForm(draft, { coverImageBase64, allowDuplicate } = {}) {
+        camera?.stop();
+        camera = null;
+        window.scrollTo?.(0, 0);
+        return renderBookForm(el, draft, { genres: loadCatalog().genres, coverImageBase64, allowDuplicate, mode: 'new', onDone: backToScan });
+      },
+    };
+
+    const flow = createScanFlow({ call, findOwnedLocal, loadCatalog, ui });
+    const mountCamera = () => {
+      camera = mountScanView(el, {
+        onBarcode: flow.onBarcode,
+        onCoverFrame: flow.onCoverFrame,
+        onManual: () => ui.showForm(manualDraft()),
+        onModeChange: () => flow.resetCoverFailures(),
+      });
+    };
+    mountCamera();
+    refreshCatalog(); // aggiorna la copia locale per il controllo "ce l'ho già?"
+    // In background si spegne solo la fotocamera: una scheda aperta resta com'è.
+    let cameraWasLive = false;
+    visibility = {
+      hide() {
+        cameraWasLive = Boolean(camera);
+        camera?.stop();
+        camera = null;
+      },
+      show() {
+        if (cameraWasLive) mountCamera();
+        cameraWasLive = false;
+      },
+    };
+    return () => camera?.stop();
+  },
+
+  settings(el) {
+    const s = getSettings();
+    el.innerHTML = `
+      <h1>Impostazioni</h1>
+      <form class="settings">
+        <label for="backendUrl">Indirizzo del servizio</label>
+        <input id="backendUrl" type="url" inputmode="url" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec">
+        <label for="secret">Codice segreto</label>
+        <input id="secret" type="password" autocomplete="off">
+        <div class="actions"><button class="btn" type="submit">Salva</button></div>
+        <p class="muted" id="saved" hidden></p>
+      </form>`;
+    el.querySelector('#backendUrl').value = s.backendUrl;
+    el.querySelector('#secret').value = s.secret;
+    el.querySelector('form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      saveSettings({ backendUrl: el.querySelector('#backendUrl').value, secret: el.querySelector('#secret').value });
+      const out = el.querySelector('#saved');
+      out.hidden = false;
+      out.textContent = 'Salvato. Verifico il collegamento…';
+      try {
+        const { books } = await call('catalog', {});
+        out.textContent = `Collegamento riuscito: ${books.length} libri in biblioteca.`;
+        refreshCatalog();
+      } catch (err) {
+        out.textContent = `Salvato, ma il collegamento non riesce: ${err.message}`;
+      }
+    });
+  },
+};
+
+export function showTab(name) {
+  if (onLeave) { onLeave(); onLeave = null; }
+  visibility = null;
+  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+  const el = view();
+  el.innerHTML = '';
+  onLeave = tabs[name](el) || null;
+}
+
+function start() {
+  document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+  const { backendUrl, secret } = getSettings();
+  showTab(backendUrl && secret ? 'library' : 'settings');
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  // Uscendo dall'app (Home, blocco schermo) la fotocamera si spegne; al ritorno si riaccende.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) visibility?.hide();
+    else visibility?.show();
+  });
+}
+
+if (typeof document !== 'undefined' && document.getElementById('view')) start();

@@ -1,0 +1,138 @@
+// Lettura/scrittura del Google Sheet individuando le colonne per NOME.
+import { FIELDS, KEY_BY_HEADER, emptyBook } from '../../shared/fields.js';
+
+export class RepoError extends Error {
+  /** @param {'NOT_FOUND'|'BAD_SHEET'} code */
+  constructor(code, message) {
+    super(message);
+    this.name = 'RepoError';
+    this.code = code;
+  }
+}
+
+/** Colonne scritte come testo: Sheets altrimenti trasforma "020" in 20 o "853.910" in 853.91. */
+const NON_TEXT_KEYS = ['year', 'pages', 'addedAt'];
+
+function cellToString(v) {
+  if (v === null || v === undefined) return '';
+  if (v instanceof Date) {
+    const p = (n) => String(n).padStart(2, '0');
+    return `${v.getFullYear()}-${p(v.getMonth() + 1)}-${p(v.getDate())}`;
+  }
+  return String(v);
+}
+
+const isBlankRow = (row) => !row.some((c) => cellToString(c).trim() !== '');
+
+export class SheetRepo {
+  /**
+   * @param {object} booksSheet  scheda dei libri
+   * @param {object} genresSheet scheda "Generi"
+   * @param {{newId: () => string, today: () => string}} deps
+   */
+  constructor(booksSheet, genresSheet, deps) {
+    this.sheet = booksSheet;
+    this.genresSheet = genresSheet;
+    this.deps = deps;
+  }
+
+  /** Ricalcolata a ogni chiamata: vede subito le modifiche del manutentore. */
+  _read() {
+    const values = this.sheet.getDataRange().getValues();
+    const headers = (values[0] ?? []).map((h) => String(h).trim());
+    const colByKey = {};
+    headers.forEach((h, i) => {
+      const k = KEY_BY_HEADER[h];
+      if (k && colByKey[k] === undefined) colByKey[k] = i;
+    });
+    const missing = FIELDS.filter(([k]) => colByKey[k] === undefined).map(([, h]) => h);
+    if (missing.length) throw new RepoError('BAD_SHEET', `Colonne mancanti nel foglio: ${missing.join(', ')}`);
+    return { values, headers, colByKey };
+  }
+
+  _rowToBook(row, colByKey) {
+    const b = emptyBook();
+    for (const k of Object.keys(colByKey)) b[k] = cellToString(row[colByKey[k]]);
+    return b;
+  }
+
+  _findRowIndex(values, colByKey, id) {
+    for (let r = 1; r < values.length; r++) if (cellToString(values[r][colByKey.id]) === String(id)) return r;
+    return -1;
+  }
+
+  /** Scrive solo le colonne note, cella per cella: le colonne extra (e le loro formule) restano intatte. */
+  _writeKnown(rowNumber, colByKey, book, keys = Object.keys(colByKey)) {
+    for (const k of keys) {
+      const range = this.sheet.getRange(rowNumber, colByKey[k] + 1);
+      if (!NON_TEXT_KEYS.includes(k)) range.setNumberFormat('@');
+      range.setValues([[book[k] ?? '']]);
+    }
+  }
+
+  /** @returns {Array<{[k: string]: string}>} */
+  list() {
+    const { values, colByKey } = this._read();
+    const books = [];
+    for (let r = 1; r < values.length; r++) {
+      if (isBlankRow(values[r])) continue;
+      const b = this._rowToBook(values[r], colByKey);
+      if (!b.id.trim()) {
+        // Riga aggiunta a mano dal manutentore: le si dà un ID stabile.
+        b.id = this.deps.newId();
+        this._writeKnown(r + 1, colByKey, b, ['id']);
+      }
+      books.push(b);
+    }
+    return books;
+  }
+
+  genres() {
+    if (!this.genresSheet) return [];
+    const seen = new Set();
+    return this.genresSheet
+      .getDataRange()
+      .getValues()
+      .map((r) => cellToString(r[0]).trim())
+      .filter((g) => g && !seen.has(g) && seen.add(g));
+  }
+
+  /**
+   * @param {object} book
+   * @param {{id?: string}} [opts] id generato dal telefono: rende il salvataggio ripetibile senza doppioni
+   */
+  insert(book, opts = {}) {
+    const { values, headers, colByKey } = this._read();
+    if (opts.id) {
+      const r = this._findRowIndex(values, colByKey, opts.id);
+      if (r >= 0) return this._rowToBook(values[r], colByKey); // già salvato da un tentativo precedente
+    }
+    const saved = { ...emptyBook(), ...stringify(book), id: opts.id || this.deps.newId(), addedAt: this.deps.today() };
+    this.sheet.appendRow(headers.map(() => ''));
+    this._writeKnown(this.sheet.getLastRow(), colByKey, saved);
+    return saved;
+  }
+
+  update(book) {
+    const { values, colByKey } = this._read();
+    const r = this._findRowIndex(values, colByKey, book.id);
+    if (r < 0) throw new RepoError('NOT_FOUND', 'Libro non trovato');
+    const current = this._rowToBook(values[r], colByKey);
+    const saved = { ...current, ...stringify(book), id: current.id, addedAt: current.addedAt || this.deps.today() };
+    this._writeKnown(r + 1, colByKey, saved);
+    return saved;
+  }
+
+  remove(id) {
+    const { values, colByKey } = this._read();
+    const r = this._findRowIndex(values, colByKey, id);
+    if (r < 0) throw new RepoError('NOT_FOUND', 'Libro non trovato');
+    this.sheet.deleteRow(r + 1);
+  }
+}
+
+function stringify(book) {
+  const out = {};
+  for (const [k] of FIELDS) if (book[k] !== undefined && book[k] !== null) out[k] = String(book[k]);
+  return out;
+}

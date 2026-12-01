@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Biblioteca" />
+    <meta name="theme-color" content="#7a4b2a" />
+    <title>Biblioteca</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icons/icon-180.png" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main id="view" aria-live="polite"></main>
+    <nav class="tabbar" aria-label="Navigazione">
+      <button type="button" data-tab="library" class="tab">📚<span>Biblioteca</span></button>
+      <button type="button" data-tab="scan" class="tab tab-scan" aria-label="Scansiona"><span class="scan-btn">⌁</span><span>Scansiona</span></button>
+      <button type="button" data-tab="settings" class="tab">⚙︎<span>Impostazioni</span></button>
+    </nav>
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>

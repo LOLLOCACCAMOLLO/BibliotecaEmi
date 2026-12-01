@@ -1,0 +1,105 @@
+:root {
+  --bg: #faf7f2;
+  --card: #ffffff;
+  --ink: #222;
+  --muted: #777;
+  --line: #e6e0d6;
+  --chip: #e3ddd3;
+  --accent: #7a4b2a;
+  --suggested: #fff3cf;
+  --missing: #b33;
+  --ok-bg: #dfeee0;
+  --ok-ink: #2c6b36;
+  --tabbar-h: 64px;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+#view {
+  padding: env(safe-area-inset-top) 16px calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 16px);
+  min-height: 100%;
+}
+h1 { font-size: 26px; margin: 16px 0 8px; }
+h1 .count { font-size: 14px; font-weight: 400; color: var(--muted); }
+.muted { color: var(--muted); }
+
+/* Barra inferiore */
+.tabbar {
+  position: fixed; left: 0; right: 0; bottom: 0;
+  height: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+  display: flex; justify-content: space-around; align-items: center;
+  background: #fff; border-top: 1px solid #ddd; z-index: 10;
+}
+.tab { background: none; border: 0; display: flex; flex-direction: column; align-items: center; font-size: 20px; color: var(--muted); min-width: 80px; }
+.tab span { font-size: 11px; }
+.tab.active { color: var(--accent); }
+.scan-btn {
+  width: 58px; height: 58px; border-radius: 50%; background: var(--accent); color: #fff;
+  display: flex !important; align-items: center; justify-content: center; font-size: 26px !important;
+  margin-top: -26px; box-shadow: 0 2px 8px rgba(0,0,0,.2);
+}
+
+/* Biblioteca */
+.search { width: 100%; padding: 10px 12px; border: 0; border-radius: 10px; background: #ece7df; margin-bottom: 8px; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.chip { border: 0; border-radius: 14px; padding: 5px 11px; font-size: 13px; background: var(--chip); }
+.chip.on { background: var(--accent); color: #fff; }
+.book-row { display: flex; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.book-row .cov, .book-form .cov { flex: none; border-radius: 3px; background: #d9c7b0 center/cover no-repeat; }
+.book-row .cov { width: 40px; height: 60px; }
+.book-row .t { font-weight: 600; font-size: 15px; line-height: 1.2; }
+.book-row .s { font-size: 13px; color: var(--muted); }
+.empty { text-align: center; color: var(--muted); padding: 40px 0; }
+
+/* Scheda libro */
+.book-form .top { display: flex; gap: 12px; margin: 12px 0; }
+.book-form .cov { width: 62px; height: 92px; }
+.book-form .t { font-weight: 700; font-size: 17px; line-height: 1.2; }
+.badge { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 9px; background: var(--ok-bg); color: var(--ok-ink); margin-top: 6px; }
+.field { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+.field label { color: var(--muted); font-size: 14px; flex: none; width: 38%; }
+.field .val { flex: 1; text-align: right; min-height: 1.4em; word-break: break-word; }
+.field input, .field textarea, .field select { width: 100%; text-align: right; border: 1px solid transparent; background: transparent; padding: 2px 4px; border-radius: 4px; }
+.field textarea { text-align: left; resize: vertical; min-height: 3.6em; }
+.field input:focus, .field textarea:focus, .field select:focus { outline: none; border-color: var(--accent); background: #fff; }
+.field.suggested input, .field.suggested textarea, .field.suggested select { background: var(--suggested); }
+.field.missing input, .field.missing textarea, .field.missing select { color: var(--missing); }
+.field.missing input::placeholder, .field.missing textarea::placeholder { color: var(--missing); font-style: italic; }
+.actions { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.actions.sticky {
+  position: sticky; bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
+  background: var(--bg); padding: 10px 0; margin: 0 -16px; padding-left: 16px; padding-right: 16px;
+  box-shadow: 0 -6px 10px -6px rgba(0,0,0,.12);
+}
+.more-actions { display: flex; flex-direction: column; gap: 8px; margin: 16px 0; }
+.btn { border: 0; border-radius: 12px; padding: 13px; font-weight: 600; background: var(--accent); color: #fff; width: 100%; }
+.btn[disabled] { opacity: .6; }
+.btn.secondary { background: var(--chip); color: var(--ink); font-weight: 500; }
+.btn.danger { background: transparent; color: var(--missing); font-weight: 500; }
+.error { background: #fde8e8; color: var(--missing); border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
+.notice { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin: 12px 0; }
+
+/* Scansione */
+.scan { position: fixed; inset: 0 0 calc(var(--tabbar-h) + env(safe-area-inset-bottom)) 0; background: #000; color: #fff; z-index: 5; display: flex; flex-direction: column; }
+.scan video { flex: 1; width: 100%; object-fit: cover; min-height: 0; }
+.scan .frame { position: absolute; left: 12%; right: 12%; top: 22%; bottom: 30%; border: 2px solid rgba(255,255,255,.8); border-radius: 12px; pointer-events: none; }
+.scan .msg { position: absolute; left: 16px; right: 16px; top: calc(env(safe-area-inset-top) + 16px); text-align: center; background: rgba(0,0,0,.55); border-radius: 10px; padding: 8px 12px; }
+.scan .msg.error { background: rgba(179,51,51,.9); }
+.scan .manual { position: absolute; right: 16px; top: calc(env(safe-area-inset-top) + 64px); border: 0; border-radius: 14px; padding: 6px 12px; background: rgba(0,0,0,.55); color: #fff; font-size: 13px; }
+.scan.scan-error { background: var(--bg); color: var(--ink); padding: 16px; }
+.scan.scan-error .btn { margin-top: 8px; }
+.mode-switch { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; background: rgba(0,0,0,.6); border-radius: 20px; padding: 4px; }
+.mode-switch button { border: 0; background: none; color: #fff; padding: 8px 18px; border-radius: 16px; }
+.mode-switch button.on { background: #fff; color: #000; }
+
+/* Impostazioni */
+.settings label { display: block; margin: 14px 0 4px; color: var(--muted); font-size: 14px; }
+.settings input { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }

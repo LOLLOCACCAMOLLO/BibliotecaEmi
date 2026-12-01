@@ -1,0 +1,58 @@
+// Copia locale del catalogo: rende istantaneo (e offline) il controllo "ce l'ho già?".
+import { call as defaultCall } from './api.js';
+import { findOwned } from '../../shared/dedupe.js';
+
+const KEY = 'appLibri.catalog';
+const EMPTY = () => ({ books: [], genres: [], updatedAt: null });
+
+/** @returns {{books: object[], genres: string[], updatedAt: string|null}} */
+export function loadCatalog() {
+  try {
+    const c = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (!c || !Array.isArray(c.books)) return EMPTY();
+    return { books: c.books, genres: Array.isArray(c.genres) ? c.genres : [], updatedAt: c.updatedAt ?? null };
+  } catch {
+    return EMPTY();
+  }
+}
+
+function store(c) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(c));
+  } catch {
+    /* spazio esaurito o archiviazione bloccata: si lavora con la rete */
+  }
+  memory = c;
+}
+
+let memory = null;
+
+/** Aggiorna dal backend; senza rete restituisce la cache. */
+export async function refreshCatalog(call = defaultCall) {
+  try {
+    const { books, genres } = await call('catalog', {});
+    const c = { books: books ?? [], genres: genres ?? [], updatedAt: new Date().toISOString() };
+    store(c);
+    return c;
+  } catch {
+    return memory ?? loadCatalog();
+  }
+}
+
+export function upsertLocal(book) {
+  const c = loadCatalog();
+  const i = c.books.findIndex((b) => b.id === book.id);
+  if (i >= 0) c.books[i] = book;
+  else c.books.unshift(book);
+  store(c);
+}
+
+export function removeLocal(id) {
+  const c = loadCatalog();
+  c.books = c.books.filter((b) => b.id !== id);
+  store(c);
+}
+
+export function findOwnedLocal(probe) {
+  return findOwned(loadCatalog().books, probe);
+}

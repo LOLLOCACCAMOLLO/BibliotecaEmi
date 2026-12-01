@@ -1,0 +1,142 @@
+import { SheetRepo, RepoError } from '../../backend/src/sheet-repo.js';
+import { FIELDS } from '../../shared/fields.js';
+import { FakeSheet } from './fake-sheet.js';
+
+const HEADERS = FIELDS.map(([, h]) => h);
+const deps = { newId: () => 'new-id', today: () => '2026-12-01' };
+const genres = () => new FakeSheet([['Romanzo'], [''], ['Saggio']]);
+
+function sheetWith(headers, rows = []) {
+  return new FakeSheet([headers, ...rows]);
+}
+
+test('list() con colonne riordinate e una colonna extra "Note"', () => {
+  const headers = ['Note', 'Autore', 'ID', 'Titolo e sottotitolo', ...HEADERS.filter((h) => !['Autore', 'ID', 'Titolo e sottotitolo'].includes(h))];
+  const row = headers.map((h) => ({ Note: 'prestato', Autore: 'Eco', ID: 'a1', 'Titolo e sottotitolo': 'Il nome della rosa' })[h] ?? '');
+  const repo = new SheetRepo(sheetWith(headers, [row]), genres(), deps);
+  const [b] = repo.list();
+  expect(b).toMatchObject({ id: 'a1', author: 'Eco', title: 'Il nome della rosa' });
+  expect(b).not.toHaveProperty('Note');
+});
+
+test('list() salta le righe completamente vuote', () => {
+  const blank = HEADERS.map(() => '');
+  const row = HEADERS.map((h) => (h === 'ID' ? 'x' : ''));
+  const repo = new SheetRepo(sheetWith(HEADERS, [blank, row, blank]), genres(), deps);
+  expect(repo.list()).toHaveLength(1);
+});
+
+test('list() converte ISBN e anno numerici in stringhe', () => {
+  const row = HEADERS.map((h) => ({ ID: 'x', ISBN: 9788845292613, Anno: 1958 })[h] ?? '');
+  const [b] = new SheetRepo(sheetWith(HEADERS, [row]), genres(), deps).list();
+  expect(b.isbn).toBe('9788845292613');
+  expect(b.year).toBe('1958');
+});
+
+test('list() converte le date in ISO YYYY-MM-DD', () => {
+  const row = HEADERS.map((h) => ({ ID: 'x', 'Data di inserimento': new Date(Date.UTC(2026, 11, 1, 12)) })[h] ?? '');
+  const [b] = new SheetRepo(sheetWith(HEADERS, [row]), genres(), deps).list();
+  expect(b.addedAt).toBe('2026-12-01');
+});
+
+test('insert() preserva le colonne extra e scrive ISBN con formato testo', () => {
+  const headers = [...HEADERS, 'Note'];
+  const sheet = sheetWith(headers);
+  const repo = new SheetRepo(sheet, genres(), deps);
+  const saved = repo.insert({ title: 'Il nome della rosa', isbn: '9788845292613' });
+  expect(saved).toMatchObject({ id: 'new-id', addedAt: '2026-12-01', title: 'Il nome della rosa' });
+  const written = sheet.rows[1];
+  expect(written).toHaveLength(headers.length);
+  expect(written[headers.indexOf('Note')]).toBe('');
+  expect(written[headers.indexOf('ISBN')]).toBe('9788845292613');
+  expect(sheet.formats).toContainEqual({ row: 2, col: headers.indexOf('ISBN') + 1, format: '@' });
+});
+
+test('insert(): Dewey, Edizione e Collana restano testo esatto (020, 853.910)', () => {
+  const sheet = sheetWith(HEADERS);
+  const repo = new SheetRepo(sheet, genres(), deps);
+  repo.insert({ title: 'T', dewey: '020', edition: '2', series: '100' });
+  repo.insert({ title: 'U', dewey: '853.910' });
+  const [a, b] = repo.list();
+  expect(a.dewey).toBe('020');
+  expect(a.edition).toBe('2');
+  expect(a.series).toBe('100');
+  expect(b.dewey).toBe('853.910');
+});
+
+test('list() assegna e scrive un ID alle righe aggiunte a mano senza ID', () => {
+  const row = HEADERS.map((h) => (h === 'Titolo e sottotitolo' ? 'Libro a mano' : ''));
+  const sheet = sheetWith(HEADERS, [row]);
+  let n = 0;
+  const repo = new SheetRepo(sheet, genres(), { ...deps, newId: () => `gen-${++n}` });
+  expect(repo.list()[0].id).toBe('gen-1');
+  expect(sheet.rows[1][HEADERS.indexOf('ID')]).toBe('gen-1');
+  expect(repo.list()[0].id).toBe('gen-1'); // stabile alla lettura successiva
+});
+
+test('insert() con un ID già presente non crea doppioni (salvataggio ripetuto)', () => {
+  const sheet = sheetWith(HEADERS);
+  const repo = new SheetRepo(sheet, genres(), deps);
+  const a = repo.insert({ title: 'T' }, { id: 'client-1' });
+  const b = repo.insert({ title: 'T' }, { id: 'client-1' });
+  expect(a.id).toBe('client-1');
+  expect(b.id).toBe('client-1');
+  expect(repo.list()).toHaveLength(1);
+});
+
+test('update(): Dewey resta testo esatto', () => {
+  const sheet = sheetWith(HEADERS, [HEADERS.map((h) => (h === 'ID' ? 'a' : ''))]);
+  const repo = new SheetRepo(sheet, genres(), deps);
+  repo.update({ id: 'a', dewey: '082.1' });
+  expect(repo.list()[0].dewey).toBe('082.1');
+});
+
+test('update() non riscrive le colonne extra (le formule del manutentore restano)', () => {
+  const headers = [...HEADERS, 'Link'];
+  const linkCol = headers.length;
+  const row = headers.map((h) => (h === 'ID' ? 'a' : ''));
+  const sheet = new FakeSheet([headers, row], { formulas: { [`2,${linkCol}`]: '=HYPERLINK("x")' } });
+  new SheetRepo(sheet, genres(), deps).update({ id: 'a', title: 'Nuovo' });
+  expect(sheet.writes.some((w) => w.col === linkCol)).toBe(false);
+  expect(sheet.formulas[`2,${linkCol}`]).toBe('=HYPERLINK("x")');
+});
+
+test('update() modifica solo la riga con lo stesso ID e non tocca la colonna "Note"', () => {
+  const headers = [...HEADERS, 'Note'];
+  const mk = (id, title, note) => headers.map((h) => ({ ID: id, 'Titolo e sottotitolo': title, Note: note })[h] ?? '');
+  const sheet = sheetWith(headers, [mk('a', 'A', 'nota A'), mk('b', 'B', 'nota B')]);
+  const repo = new SheetRepo(sheet, genres(), deps);
+  repo.update({ id: 'b', title: 'B2', addedAt: '2026-01-01' });
+  expect(sheet.rows[1][headers.indexOf('Titolo e sottotitolo')]).toBe('A');
+  expect(sheet.rows[2][headers.indexOf('Titolo e sottotitolo')]).toBe('B2');
+  expect(sheet.rows[2][headers.indexOf('Note')]).toBe('nota B');
+});
+
+test('update() di un ID inesistente → NOT_FOUND', () => {
+  const repo = new SheetRepo(sheetWith(HEADERS), genres(), deps);
+  expect(() => repo.update({ id: 'zzz' })).toThrow(expect.objectContaining({ code: 'NOT_FOUND' }));
+});
+
+test('remove() elimina la riga giusta', () => {
+  const mk = (id) => HEADERS.map((h) => (h === 'ID' ? id : ''));
+  const sheet = sheetWith(HEADERS, [mk('a'), mk('b'), mk('c')]);
+  new SheetRepo(sheet, genres(), deps).remove('b');
+  expect(sheet.rows.map((r) => r[0])).toEqual(['ID', 'a', 'c']);
+});
+
+test("remove('inesistente') lancia RepoError NOT_FOUND", () => {
+  const repo = new SheetRepo(sheetWith(HEADERS), genres(), deps);
+  let err;
+  try { repo.remove('inesistente'); } catch (e) { err = e; }
+  expect(err).toBeInstanceOf(RepoError);
+  expect(err.code).toBe('NOT_FOUND');
+});
+
+test('intestazione obbligatoria mancante → BAD_SHEET', () => {
+  const repo = new SheetRepo(sheetWith(HEADERS.filter((h) => h !== 'ID')), genres(), deps);
+  expect(() => repo.list()).toThrow(expect.objectContaining({ code: 'BAD_SHEET' }));
+});
+
+test('genres() legge la colonna A saltando i vuoti', () => {
+  expect(new SheetRepo(sheetWith(HEADERS), genres(), deps).genres()).toEqual(['Romanzo', 'Saggio']);
+});
