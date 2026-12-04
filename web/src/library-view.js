@@ -1,5 +1,6 @@
 // Vista Biblioteca (layout "A — Elenco"): ricerca, chip di ordinamento, righe.
 import { sortBooks, filterBooks } from '../../shared/sort.js';
+import { sectorTree, UNCLASSIFIED } from '../../shared/dewey.js';
 
 const SORTS = [
   ['author', 'Autore'],
@@ -19,7 +20,7 @@ function h(tag, attrs = {}, text) {
 
 /**
  * @param {HTMLElement} container
- * @param {{books: object[], onOpen: (book: object) => void,
+ * @param {{books: object[], onOpen: (book: object) => void, dewey?: Record<string,string>,
  *          state?: {sortKey?: string, dir?: string, query?: string, shown?: number, scrollY?: number}}} opts
  *   state: oggetto conservato dal chiamante, così tornando da una scheda si ritrova la stessa vista.
  * @returns {{loadMore(): void, setBooks(books: object[]): void}}
@@ -32,7 +33,10 @@ export function renderLibrary(container, opts) {
   let query = state.query ?? '';
   let shown = state.shown ?? PAGE;
   let visible = [];
-  const remember = () => Object.assign(state, { sortKey, dir, query, shown });
+  let dewey = opts.dewey ?? {};
+  let view = state.view ?? 'list'; // 'list' | 'sectors'
+  let sectorPath = state.sectorPath ?? [];
+  const remember = () => Object.assign(state, { sortKey, dir, query, shown, view, sectorPath });
 
   container.innerHTML = '';
   const title = h('h1', {}, 'Biblioteca ');
@@ -40,9 +44,53 @@ export function renderLibrary(container, opts) {
   title.append(count);
   const search = h('input', { class: 'search', type: 'search', placeholder: '🔍 Cerca titolo, autore, ISBN…', 'aria-label': 'Cerca' });
   const chips = h('div', { class: 'chips', role: 'toolbar' });
+  const viewSwitch = h('div', { class: 'view-switch', role: 'tablist' });
+  const btnList = h('button', { type: 'button' }, 'Elenco');
+  const btnSectors = h('button', { type: 'button' }, 'Settori');
+  viewSwitch.append(btnList, btnSectors);
+  const crumbs = h('div', { class: 'crumbs' });
   const list = h('div', { class: 'list' });
   const sentinel = h('div', { class: 'sentinel' });
-  container.append(title, search, chips, list, sentinel);
+  container.append(title, viewSwitch, search, chips, crumbs, list, sentinel);
+
+  btnList.addEventListener('click', () => { view = 'list'; render(); });
+  btnSectors.addEventListener('click', () => { view = 'sectors'; render(); });
+
+  const goTo = (path) => { sectorPath = path; window.scrollTo?.(0, 0); render(); };
+
+  function renderSectors() {
+    const tree = sectorTree(books, dewey, sectorPath);
+    crumbs.innerHTML = '';
+    crumbs.hidden = !sectorPath.length;
+    if (sectorPath.length) {
+      const all = h('button', { type: 'button' }, 'Tutti');
+      all.addEventListener('click', () => goTo([]));
+      crumbs.append(all);
+      const trail = sectorPath[0] === UNCLASSIFIED ? [{ code: '', name: 'Senza classificazione' }] : tree.crumbs;
+      trail.forEach((c, i) => {
+        crumbs.append(h('span', { class: 'sep' }, ' › '));
+        const b = h('button', { type: 'button' }, [c.code, c.name].filter(Boolean).join(' '));
+        b.addEventListener('click', () => goTo(sectorPath.slice(0, i + 1)));
+        crumbs.append(b);
+      });
+    }
+    list.innerHTML = '';
+    if (tree.books) {
+      const leaf = sortBooks(tree.books, 'author', 'asc');
+      if (!leaf.length) list.append(h('p', { class: 'empty' }, 'Nessun libro in questo settore'));
+      for (const b of leaf) list.append(row(b));
+      return;
+    }
+    const sectorRow = (label, n, onClick) => {
+      const r = h('button', { type: 'button', class: 'sector-row' });
+      r.append(h('span', { class: 'label' }, label), h('span', { class: 'n' }, String(n)), h('span', { class: 'go' }, ' ›'));
+      r.addEventListener('click', onClick);
+      return r;
+    };
+    for (const g of tree.groups) list.append(sectorRow(g.name ? `${g.code} ${g.name}` : g.code, g.count, () => goTo([...sectorPath, g.code])));
+    if (tree.unclassified) list.append(sectorRow('Senza classificazione', tree.unclassified, () => goTo([UNCLASSIFIED])));
+    if (!tree.groups.length && !tree.unclassified) list.append(h('p', { class: 'empty' }, 'Nessun libro ancora: tocca Scansiona per iniziare'));
+  }
 
   function renderChips() {
     chips.innerHTML = '';
@@ -88,12 +136,22 @@ export function renderLibrary(container, opts) {
   function render() {
     remember();
     count.textContent = `· ${books.length} libri`;
+    btnList.className = view === 'list' ? 'on' : '';
+    btnSectors.className = view === 'sectors' ? 'on' : '';
+    search.hidden = view !== 'list';
+    chips.hidden = view !== 'list';
+    if (view === 'sectors') {
+      renderSectors();
+      return;
+    }
+    crumbs.hidden = true;
     renderChips();
     visible = sortBooks(filterBooks(books, query), sortKey, dir);
     renderRows();
   }
 
   function loadMore() {
+    if (view !== 'list') return;
     if (shown >= visible.length) return;
     shown += PAGE;
     remember();
@@ -119,8 +177,9 @@ export function renderLibrary(container, opts) {
   }
   return {
     loadMore,
-    setBooks(next) {
+    setBooks(next, nextDewey) {
       books = next;
+      if (nextDewey) dewey = nextDewey;
       render();
     },
   };

@@ -1,7 +1,7 @@
 // Shell dell'app: tab Biblioteca / Scansiona / Impostazioni.
 import { getSettings, saveSettings } from './settings.js';
 import { call } from './api.js';
-import { loadCatalog, refreshCatalog, findOwnedLocal } from './catalog-cache.js';
+import { loadCatalog, refreshCatalog, findOwnedLocal, completeDeweyNames } from './catalog-cache.js';
 import { renderLibrary } from './library-view.js';
 import { renderBookForm } from './book-form.js';
 import { createScanFlow } from './scan-flow.js';
@@ -36,9 +36,10 @@ function manualDraft() {
 const tabs = {
   library(el) {
     const back = () => showTab('library');
-    const lib = renderLibrary(el, { books: loadCatalog().books, onOpen: (b) => openBook(el, b, back), state: libraryState });
+    const cached = loadCatalog();
+    const lib = renderLibrary(el, { books: cached.books, dewey: cached.dewey, onOpen: (b) => openBook(el, b, back), state: libraryState });
     let alive = true;
-    refreshCatalog().then((c) => { if (alive) lib.setBooks(c.books); });
+    refreshCatalog().then((c) => { if (alive) lib.setBooks(c.books, c.dewey); });
     return () => { alive = false; };
   },
 
@@ -130,7 +131,29 @@ const tabs = {
         <div class="actions"><button class="btn" type="submit">Salva</button></div>
         <p class="muted" id="saved" hidden></p>
       </form>
+      <div class="notice">
+        <p><b>Classificazione Dewey</b><br><span class="muted">Completa i nomi dei settori (800 Letteratura, 850…) per i libri già salvati.</span></p>
+        <button class="btn secondary" type="button" id="fillDewey">Completa nomi Dewey</button>
+        <p class="muted" id="fillDeweyOut" hidden></p>
+      </div>
       <p class="muted" id="version"></p>`;
+    const fillBtn = el.querySelector('#fillDewey');
+    const fillOut = el.querySelector('#fillDeweyOut');
+    fillBtn.addEventListener('click', async () => {
+      fillBtn.disabled = true;
+      fillOut.hidden = false;
+      fillOut.textContent = 'Sto chiedendo i nomi…';
+      try {
+        const total = await completeDeweyNames(call, ({ added, remaining }) => {
+          fillOut.textContent = `Nomi aggiunti: ${added}${remaining ? ` · ne mancano ${remaining}…` : ''}`;
+        });
+        fillOut.textContent = total ? `Fatto: ${total} nomi aggiunti.` : "Tutti i nomi erano già presenti (o l'AI non è disponibile).";
+      } catch (err) {
+        fillOut.textContent = `Non riuscito: ${err.message}`;
+      } finally {
+        fillBtn.disabled = false;
+      }
+    });
     el.querySelector('#version').textContent = `Versione app: ${typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'sviluppo'}`;
     el.querySelector('#backendUrl').value = s.backendUrl;
     el.querySelector('#secret').value = s.secret;

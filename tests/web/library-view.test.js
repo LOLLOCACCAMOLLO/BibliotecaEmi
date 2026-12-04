@@ -95,3 +95,71 @@ test('i testi dei libri non vengono interpretati come HTML', () => {
   expect(el.querySelector('.book-row img')).toBeNull();
   expect(titles(el)[0]).toBe('<img src=x onerror=alert(1)>');
 });
+
+describe('vista Settori', () => {
+  const lib = [
+    { id: '1', title: 'Il nome della rosa', author: 'Umberto Eco', dewey: '853.914' },
+    { id: '2', title: 'Il barone rampante', author: 'Italo Calvino', dewey: '853.914' },
+    { id: '3', title: 'Ossi di seppia', author: 'Eugenio Montale', dewey: '851.912' },
+    { id: '4', title: 'Storia di Roma', author: 'Indro Montanelli', dewey: '937' },
+    { id: '5', title: 'Senza codice', author: 'X', dewey: '' },
+  ];
+  const dict = { 800: 'Letteratura', 850: 'Letterature italiane', 853: 'Narrativa italiana', 900: 'Storia' };
+  function mountS(state = {}, onOpen = vi.fn()) {
+    document.body.innerHTML = '<div id="c"></div>';
+    const el = document.getElementById('c');
+    renderLibrary(el, { books: lib, dewey: dict, onOpen, state });
+    return { el, onOpen };
+  }
+  const toSectors = (el) => [...el.querySelectorAll('.view-switch button')].find((b) => b.textContent === 'Settori').click();
+  const rows = (el) => [...el.querySelectorAll('.sector-row')].map((r) => r.textContent);
+  const open = (el, prefix) => [...el.querySelectorAll('.sector-row')].find((r) => r.textContent.startsWith(prefix)).click();
+
+  test('selettore Elenco | Settori; in Settori le classi con i conteggi', () => {
+    const { el } = mountS();
+    toSectors(el);
+    expect(rows(el)).toEqual(['800 Letteratura3 ›', '900 Storia1 ›', 'Senza classificazione1 ›']);
+    expect(el.querySelector('input.search').hidden).toBe(true);
+  });
+
+  test('discesa 800 → 850 → 853 → libri, e briciole per risalire', () => {
+    const { el, onOpen } = mountS();
+    toSectors(el);
+    open(el, '800');
+    expect(rows(el)).toEqual(['850 Letterature italiane3 ›']);
+    open(el, '850');
+    expect(rows(el)).toEqual(['8511 ›', '853 Narrativa italiana2 ›']);
+    open(el, '853');
+    expect([...el.querySelectorAll('.book-row .t')].map((n) => n.textContent)).toEqual(['Il barone rampante', 'Il nome della rosa']);
+    el.querySelector('.book-row').click();
+    expect(onOpen).toHaveBeenCalledWith(lib[1]);
+    [...el.querySelectorAll('.crumbs button')].find((b) => b.textContent.startsWith('800')).click();
+    expect(rows(el)).toEqual(['850 Letterature italiane3 ›']);
+    [...el.querySelectorAll('.crumbs button')].find((b) => b.textContent === 'Tutti').click();
+    expect(rows(el)[0]).toBe('800 Letteratura3 ›');
+  });
+
+  test('"Senza classificazione" mostra i libri senza Dewey', () => {
+    const { el } = mountS();
+    toSectors(el);
+    open(el, 'Senza');
+    expect([...el.querySelectorAll('.book-row .t')].map((n) => n.textContent)).toEqual(['Senza codice']);
+  });
+
+  test('tornando da una scheda si ritrova lo stesso settore', () => {
+    const state = {};
+    const first = mountS(state);
+    toSectors(first.el);
+    open(first.el, '800');
+    const second = mountS(state);
+    expect(rows(second.el)).toEqual(['850 Letterature italiane3 ›']);
+  });
+
+  test('senza dizionario (cache vecchia) mostra i soli numeri', () => {
+    document.body.innerHTML = '<div id="c"></div>';
+    const el = document.getElementById('c');
+    renderLibrary(el, { books: lib, onOpen: vi.fn() });
+    toSectors(el);
+    expect(rows(el)[0]).toBe('8003 ›');
+  });
+});

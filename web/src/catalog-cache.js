@@ -69,3 +69,20 @@ export function mergeDeweyLocal(names) {
   c.dewey = { ...c.dewey, ...names };
   store(c);
 }
+
+/**
+ * Pulsante "Completa nomi Dewey": chiede al servizio i nomi mancanti, 50 codici alla volta,
+ * finché non ne restano (o un giro non ne aggiunge: AI non disponibile). Poi aggiorna il catalogo.
+ * @returns {Promise<number>} nomi aggiunti
+ */
+export async function completeDeweyNames(call = defaultCall, onProgress = () => {}) {
+  let total = 0;
+  for (let i = 0; i < 100; i++) {
+    const { added, remaining } = await call('fillDewey', {});
+    total += added;
+    onProgress({ added: total, remaining });
+    if (!remaining || !added) break;
+  }
+  await refreshCatalog(call);
+  return total;
+}
