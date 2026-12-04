@@ -22,6 +22,12 @@ function cellToString(v) {
   return String(v);
 }
 
+/** "20" (scritto a mano e diventato numero) → "020"; codici non Dewey → ''. */
+function normalizeDeweyCode(v) {
+  const m = cellToString(v).trim().replace(',', '.').match(/^(\d{1,3})(\.\d+)?$/);
+  return m ? m[1].padStart(3, '0') + (m[2] ?? '') : '';
+}
+
 const isBlankRow = (row) => !row.some((c) => cellToString(c).trim() !== '');
 
 export class SheetRepo {
@@ -30,10 +36,42 @@ export class SheetRepo {
    * @param {object} genresSheet scheda "Generi"
    * @param {{newId: () => string, today: () => string}} deps
    */
-  constructor(booksSheet, genresSheet, deps) {
+  constructor(booksSheet, genresSheet, deps, deweySheet = null) {
     this.sheet = booksSheet;
     this.genresSheet = genresSheet;
     this.deps = deps;
+    this.deweySheet = deweySheet;
+  }
+
+  /** Dizionario Dewey (codice → nome) dalla scheda "Dewey". */
+  deweyNames() {
+    if (!this.deweySheet) return {};
+    const out = {};
+    for (const [rawCode, rawName] of this.deweySheet.getDataRange().getValues()) {
+      const code = normalizeDeweyCode(rawCode);
+      const name = cellToString(rawName).trim();
+      if (code && name && !(code in out)) out[code] = name;
+    }
+    return out;
+  }
+
+  /** Aggiunge i nomi dei codici non ancora presenti (mai sovrascrive). @returns {number} quanti aggiunti */
+  addDeweyNames(map) {
+    if (!this.deweySheet) return 0;
+    const existing = this.deweyNames();
+    let row = this.deweySheet.getLastRow();
+    let added = 0;
+    for (const [rawCode, rawName] of Object.entries(map ?? {})) {
+      const code = normalizeDeweyCode(rawCode);
+      const name = String(rawName ?? '').trim();
+      if (!code || !name || code in existing) continue;
+      row += 1;
+      this.deweySheet.getRange(row, 1).setNumberFormat('@');
+      this.deweySheet.getRange(row, 1, 1, 2).setValues([[code, name]]);
+      existing[code] = name;
+      added += 1;
+    }
+    return added;
   }
 
   /** Ricalcolata a ogni chiamata: vede subito le modifiche del manutentore. */

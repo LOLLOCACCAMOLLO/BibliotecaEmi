@@ -148,3 +148,22 @@ test('intestazione obbligatoria mancante → BAD_SHEET', () => {
 test('genres() legge la colonna A saltando i vuoti', () => {
   expect(new SheetRepo(sheetWith(HEADERS), genres(), deps).genres()).toEqual(['Romanzo', 'Saggio']);
 });
+
+describe('scheda Dewey', () => {
+  test('deweyNames legge codici numerici come testo e salta le righe vuote', () => {
+    const dewey = new FakeSheet([[800, 'Letteratura'], ['', ''], ['020', 'Biblioteconomia'], [853.9, 'Narrativa 1900-']]);
+    const repo = new SheetRepo(sheetWith(HEADERS), genres(), deps, dewey);
+    expect(repo.deweyNames()).toEqual({ 800: 'Letteratura', '020': 'Biblioteconomia', 853.9: 'Narrativa 1900-' });
+  });
+  test('addDeweyNames aggiunge solo i codici assenti, come testo, senza toccare i nomi corretti a mano', () => {
+    const dewey = new FakeSheet([['850', 'Letterature italiane (corretto a mano)']]);
+    const repo = new SheetRepo(sheetWith(HEADERS), genres(), deps, dewey);
+    expect(repo.addDeweyNames({ 850: 'Altro nome', '020': 'Biblioteconomia' })).toBe(1);
+    expect(repo.deweyNames()).toEqual({ 850: 'Letterature italiane (corretto a mano)', '020': 'Biblioteconomia' });
+  });
+  test('senza scheda Dewey: dizionario vuoto, nessuna scrittura', () => {
+    const repo = new SheetRepo(sheetWith(HEADERS), genres(), deps);
+    expect(repo.deweyNames()).toEqual({});
+    expect(repo.addDeweyNames({ 800: 'x' })).toBe(0);
+  });
+});
