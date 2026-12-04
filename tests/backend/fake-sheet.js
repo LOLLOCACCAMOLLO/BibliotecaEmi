@@ -18,15 +18,22 @@ export class FakeSheet {
     if (typeof v === 'string' && NUMERIC.test(v) && this.cellFormats.get(`${row},${col}`) !== '@') return Number(v);
     return v;
   }
+  /** Come Sheets: l'ultima riga che contiene almeno un valore (le righe vuote in fondo non contano). */
   getLastRow() {
-    return this.rows.length;
+    for (let r = this.rows.length; r >= 1; r--) {
+      if (this.rows[r - 1].some((v) => v !== '' && v !== null && v !== undefined)) return r;
+    }
+    return 0;
   }
   getDataRange() {
     const w = this._width();
     return { getValues: () => this.rows.map((r) => Array.from({ length: w }, (_, i) => (r[i] === undefined ? '' : r[i]))) };
   }
   appendRow(arr) {
-    const row = this.rows.length + 1;
+    // Come Sheets: una riga tutta vuota non viene aggiunta.
+    if (arr.every((v) => v === '' || v === null || v === undefined)) return;
+    const row = this.getLastRow() + 1;
+    this.rows.length = row - 1;
     this.rows.push(arr.map((v, i) => this._coerce(row, i + 1, v)));
   }
   getRange(row, col, nr = 1, nc = 1) {

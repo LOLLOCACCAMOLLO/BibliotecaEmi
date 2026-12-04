@@ -102,14 +102,16 @@ export class SheetRepo {
    * @param {{id?: string}} [opts] id generato dal telefono: rende il salvataggio ripetibile senza doppioni
    */
   insert(book, opts = {}) {
-    const { values, headers, colByKey } = this._read();
+    const { values, colByKey } = this._read();
     if (opts.id) {
       const r = this._findRowIndex(values, colByKey, opts.id);
       if (r >= 0) return this._rowToBook(values[r], colByKey); // già salvato da un tentativo precedente
     }
     const saved = { ...emptyBook(), ...stringify(book), id: opts.id || this.deps.newId(), addedAt: this.deps.today() };
-    this.sheet.appendRow(headers.map(() => ''));
-    this._writeKnown(this.sheet.getLastRow(), colByKey, saved);
+    // Si scrive direttamente nella riga dopo l'ultima occupata. (Non appendRow di una riga vuota:
+    // Sheets non la aggiunge, e "l'ultima riga" resterebbe quella delle intestazioni.)
+    const target = Math.max(this.sheet.getLastRow(), values.length, 1) + 1;
+    this._writeKnown(target, colByKey, saved);
     return saved;
   }
 

@@ -46,10 +46,18 @@ test('insert() preserva le colonne extra e scrive ISBN con formato testo', () =>
   const saved = repo.insert({ title: 'Il nome della rosa', isbn: '9788845292613' });
   expect(saved).toMatchObject({ id: 'new-id', addedAt: '2026-12-01', title: 'Il nome della rosa' });
   const written = sheet.rows[1];
-  expect(written).toHaveLength(headers.length);
-  expect(written[headers.indexOf('Note')]).toBe('');
+  expect(written[headers.indexOf('Note')] ?? '').toBe(''); // colonna extra non toccata
   expect(written[headers.indexOf('ISBN')]).toBe('9788845292613');
   expect(sheet.formats).toContainEqual({ row: 2, col: headers.indexOf('ISBN') + 1, format: '@' });
+});
+
+test('due insert su un foglio vuoto: le intestazioni restano, i libri vanno in riga 2 e 3', () => {
+  const sheet = sheetWith(HEADERS);
+  const repo = new SheetRepo(sheet, genres(), deps);
+  repo.insert({ title: 'Primo' }, { id: 'p1' });
+  repo.insert({ title: 'Secondo' }, { id: 'p2' });
+  expect(sheet.rows[0]).toEqual(HEADERS);
+  expect(repo.list().map((b) => b.title)).toEqual(['Primo', 'Secondo']);
 });
 
 test('insert(): Dewey, Edizione e Collana restano testo esatto (020, 853.910)', () => {
