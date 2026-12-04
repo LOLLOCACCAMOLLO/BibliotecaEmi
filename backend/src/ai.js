@@ -152,3 +152,39 @@ export function parseClassifyResponse(status, json, genres) {
   const genre = genres.includes(s(r.genre)) ? s(r.genre) : '';
   return { dewey, genre };
 }
+
+/** Nomi in italiano dei livelli Dewey indicati (solo quelli che mancano nel dizionario). */
+export function buildDeweyNamesRequest(codes, cfg) {
+  return request(
+    cfg.modelVision,
+    [{
+      type: 'text',
+      text:
+        'Per ciascuno di questi codici della Classificazione Decimale Dewey scrivi il nome della classe, ' +
+        'divisione o sezione in italiano, breve come nelle edizioni italiane (es. 800 → Letteratura, ' +
+        '850 → Letterature italiana, sarda, dalmata, romena, ladina; 853 → Narrativa italiana). ' +
+        'Per i codici con decimali indica cosa specificano (es. periodo o forma). ' +
+        `Se non sei sicuro di un codice lascia il nome vuoto. Codici: ${codes.join(', ')}`,
+    }],
+    objectSchema({
+      names: {
+        type: 'array',
+        items: { type: 'object', properties: { code: { type: 'string' }, name: { type: 'string' } }, required: ['code', 'name'], additionalProperties: false },
+      },
+    }),
+    cfg,
+    { maxTokens: 4096 },
+  );
+}
+
+/** @returns {Record<string,string>} solo codici richiesti e nomi non vuoti */
+export function parseDeweyNamesResponse(status, json, codes) {
+  const asked = new Set(codes);
+  const out = {};
+  for (const item of readJson(status, json).names ?? []) {
+    const code = s(item?.code);
+    const name = s(item?.name);
+    if (asked.has(code) && name) out[code] = name;
+  }
+  return out;
+}

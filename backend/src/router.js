@@ -6,8 +6,37 @@ import { mergeSources } from './merge.js';
 import {
   AiError, buildVisionRequest, parseVisionResponse, buildPlotRequest, parsePlotResponse,
   buildClassifyRequest, parseClassifyResponse, clipPlot,
+  buildDeweyNamesRequest, parseDeweyNamesResponse,
 } from './ai.js';
 import { RepoError } from './sheet-repo.js';
+import { missingCodes, deweyLevels } from '../../shared/dewey.js';
+
+const DEWEY_BATCH = 50;
+
+/** Aggiunge al draft i nomi della catena Dewey del libro (completandoli se mancano). */
+function withDeweyNames(draft, deps) {
+  const code = draft.book?.dewey;
+  if (!code || typeof deps.repo.deweyNames !== 'function') return draft;
+  fillDeweyNames([code], deps);
+  const dict = deps.repo.deweyNames();
+  const deweyNames = Object.fromEntries(deweyLevels(code).filter((c) => dict[c]).map((c) => [c, dict[c]]));
+  return { ...draft, deweyNames };
+}
+
+/** Chiede all'AI i nomi dei livelli Dewey mancanti e li aggiunge al dizionario. Mai bloccante. */
+function fillDeweyNames(codes, deps, max = DEWEY_BATCH) {
+  if (!deps.config.apiKey || typeof deps.repo.deweyNames !== 'function') return { added: 0, remaining: 0 };
+  const missing = missingCodes(codes, deps.repo.deweyNames());
+  const batch = missing.slice(0, max);
+  if (!batch.length) return { added: 0, remaining: 0 };
+  try {
+    const [res] = deps.http.fetchAll([buildDeweyNamesRequest(batch, deps.config)]);
+    const names = parseDeweyNamesResponse(res.status, parseBody(res), batch);
+    return { added: deps.repo.addDeweyNames(names), remaining: missing.length - batch.length };
+  } catch {
+    return { added: 0, remaining: missing.length };
+  }
+}
 
 class ApiFailure extends Error {
   constructor(code, message) {
@@ -28,7 +57,7 @@ function lookup(reqs, deps, isbn, byIsbn) {
 
 const actions = {
   catalog(_p, deps) {
-    return { books: deps.repo.list(), genres: deps.repo.genres() };
+    return { books: deps.repo.list(), genres: deps.repo.genres(), dewey: deps.repo.deweyNames?.() ?? {} };
   },
 
   lookupIsbn(p, deps) {
@@ -99,7 +128,7 @@ const actions = {
         }
       } catch { /* l'AI è un aiuto, non un requisito */ }
     }
-    return { book, status };
+    return withDeweyNames({ book, status }, deps);
   },
 
   save(p, deps) {
@@ -112,7 +141,12 @@ const actions = {
     if (p.coverImageBase64 && !book.cover) book.cover = deps.drive.saveCover(p.coverImageBase64);
     const newId = typeof p.newId === 'string' && p.newId.trim() ? p.newId.trim() : undefined;
     const saved = book.id ? deps.repo.update(book) : deps.repo.insert(book, { id: newId });
+    if (saved.dewey) fillDeweyNames([saved.dewey], deps); // nomi della gerarchia, se mancano
     return { book: saved };
+  },
+
+  fillDewey(_p, deps) {
+    return fillDeweyNames(deps.repo.list().map((b) => b.dewey).filter(Boolean), deps);
   },
 
   remove(p, deps) {

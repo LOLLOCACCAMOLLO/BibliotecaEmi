@@ -89,3 +89,21 @@ test.each([
 ])('parseVisionResponse lancia AiError: %s', (_n, status, json) => {
   expect(() => parseVisionResponse(status, json)).toThrow(AiError);
 });
+
+describe('nomi Dewey', () => {
+  test('buildDeweyNamesRequest: Sonnet senza ragionamento, schema names[{code,name}], codici nel testo', async () => {
+    const { buildDeweyNamesRequest } = await import('../../backend/src/ai.js');
+    const body = JSON.parse(buildDeweyNamesRequest(['800', '853.914'], cfg).payload);
+    expect(body.model).toBe('claude-sonnet-5-5');
+    expect(body.thinking).toEqual({ type: 'between_tools' });
+    const s = body.output_config.format.schema;
+    expect(s.required).toEqual(['names']);
+    expect(s.properties.names.items.required).toEqual(['code', 'name']);
+    expect(body.messages[0].content[0].text).toContain('853.914');
+  });
+  test('parseDeweyNamesResponse ignora codici non richiesti e nomi vuoti', async () => {
+    const { parseDeweyNamesResponse } = await import('../../backend/src/ai.js');
+    const json = ok({ names: [{ code: '800', name: 'Letteratura' }, { code: '999', name: 'Intruso' }, { code: '850', name: ' ' }] });
+    expect(parseDeweyNamesResponse(200, json, ['800', '850'])).toEqual({ 800: 'Letteratura' });
+  });
+});

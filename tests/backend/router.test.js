@@ -46,7 +46,7 @@ test('azione sconosciuta → BAD_REQUEST', () => {
 
 test('catalog → books e genres', () => {
   const { deps } = makeDeps();
-  expect(handle(req('catalog'), deps)).toEqual({ ok: true, data: { books: [{ id: '1', title: 'A' }], genres: ['Romanzo', 'Saggio'] } });
+  expect(handle(req('catalog'), deps)).toEqual({ ok: true, data: { books: [{ id: '1', title: 'A' }], genres: ['Romanzo', 'Saggio'], dewey: {} } });
 });
 
 test('lookupIsbn con ISBN non valido → BAD_REQUEST con messaggio', () => {
@@ -213,4 +213,65 @@ test('eccezione imprevista → INTERNAL senza stack trace', () => {
 test('foglio con colonne mancanti → INTERNAL con il messaggio per il manutentore', () => {
   const { deps } = makeDeps({ repo: { list: () => { throw new RepoError('BAD_SHEET', 'Colonne mancanti nel foglio: ID'); }, genres: () => [] } });
   expect(handle(req('catalog'), deps).error).toEqual({ code: 'INTERNAL', message: 'Colonne mancanti nel foglio: ID' });
+});
+
+describe('Dewey nel servizio', () => {
+  function deweyDeps(over = {}) {
+    const { deps, calls } = makeDeps(over);
+    calls.added = [];
+    deps.repo.deweyNames = () => ({ 800: 'Letteratura' });
+    deps.repo.addDeweyNames = (m) => { calls.added.push(m); return Object.keys(m).length; };
+    return { deps, calls };
+  }
+  const namesOk = (pairs) => aiOk({ names: pairs.map(([code, name]) => ({ code, name })) });
+
+  test('catalog include il dizionario dewey', () => {
+    const { deps } = deweyDeps();
+    expect(handle(req('catalog'), deps).data.dewey).toEqual({ 800: 'Letteratura' });
+  });
+
+  test('save con un codice nuovo chiede all\'AI solo i nomi mancanti e li aggiunge', () => {
+    const { deps, calls } = deweyDeps({ http: { fetchAll: (reqs) => { calls.fetchAll.push(reqs); return [namesOk([['850', 'Letterature italiane'], ['853', 'Narrativa italiana']])]; } } });
+    const res = handle(req('save', { book: { title: 'T', dewey: '853' }, suggested: [] }), deps);
+    expect(res.ok).toBe(true);
+    expect(JSON.parse(calls.fetchAll[0][0].payload).messages[0].content[0].text.split('Codici:')[1].trim()).toBe('850, 853');
+    expect(calls.added[0]).toEqual({ 850: 'Letterature italiane', 853: 'Narrativa italiana' });
+  });
+
+  test('save: se l\'AI dei nomi fallisce il libro si salva comunque', () => {
+    const { deps, calls } = deweyDeps({ http: { fetchAll: (reqs) => reqs.map(() => ({ status: 500, body: '' })) } });
+    expect(handle(req('save', { book: { title: 'T', dewey: '853' }, suggested: [] }), deps).ok).toBe(true);
+    expect(calls.insert).toHaveLength(1);
+  });
+
+  test('save senza dewey o senza chiave AI: nessuna chiamata', () => {
+    const { deps, calls } = deweyDeps();
+    handle(req('save', { book: { title: 'T' }, suggested: [] }), deps);
+    deps.config.apiKey = '';
+    handle(req('save', { book: { title: 'T', dewey: '853' }, suggested: [] }), deps);
+    expect(calls.fetchAll).toHaveLength(0);
+  });
+
+  test('fillDewey: 120 codici mancanti → ne completa 50, ne restano 70', () => {
+    const { deps, calls } = deweyDeps({
+      http: { fetchAll: (reqs) => { calls.fetchAll.push(reqs); const asked = JSON.parse(reqs[0].payload).messages[0].content[0].text.match(/\b\d{3}\b/g); return [namesOk(asked.map((c) => [c, 'Nome ' + c]))]; } },
+    });
+    deps.repo.list = () => Array.from({ length: 120 }, (_, i) => ({ id: String(i), title: 'x', dewey: String(100 + i) }));
+    deps.repo.deweyNames = () => ({});
+    const res = handle(req('fillDewey'), deps);
+    expect(calls.fetchAll).toHaveLength(1);
+    expect(res.data).toEqual({ added: 50, remaining: 70 });
+  });
+
+  test('enrich: completa i nomi Dewey del codice e restituisce la catena (deweyNames)', () => {
+    const { deps, calls } = deweyDeps({
+      http: { fetchAll: (reqs) => { calls.fetchAll.push(reqs); return reqs.map((r) => (JSON.parse(r.payload).messages[0].content[0].text.includes('Codici:') ? namesOk([['850', 'Letterature italiane'], ['853', 'Narrativa italiana']]) : aiOk({ plot: 'P' }))); } },
+    });
+    let dict = { 800: 'Letteratura' };
+    deps.repo.deweyNames = () => dict;
+    deps.repo.addDeweyNames = (m) => { dict = { ...dict, ...m }; return Object.keys(m).length; };
+    const draft = { book: { ...emptyBook(), title: 'T', dewey: '853', genre: 'Romanzo' }, status: { title: 'archive', dewey: 'archive', genre: 'archive', plot: 'missing' } };
+    const res = handle(req('enrich', { draft, genres: ['Romanzo'] }), deps);
+    expect(res.data.deweyNames).toEqual({ 800: 'Letteratura', 850: 'Letterature italiane', 853: 'Narrativa italiana' });
+  });
 });
