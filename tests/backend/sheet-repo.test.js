@@ -167,3 +167,20 @@ describe('scheda Dewey', () => {
     expect(repo.addDeweyNames({ 800: 'x' })).toBe(0);
   });
 });
+
+describe('scheda Dewey: scrittura in blocco e codici senza nome', () => {
+  test('addDeweyNames scrive tutte le righe nuove con UNA setValues e nomi come testo', () => {
+    const dewey = new FakeSheet([['800', 'Letteratura']]);
+    const repo = new SheetRepo(sheetWith(HEADERS), genres(), deps, dewey);
+    repo.addDeweyNames({ 850: 'Letterature italiane', 853: '1945-1999' });
+    expect(dewey.setValuesCalls).toBe(1);
+    expect(dewey.cellFormats.get('3,2')).toBe('@'); // anche i nomi come testo
+    expect(repo.deweyNames()[853]).toBe('1945-1999');
+  });
+  test('i codici "?" non compaiono tra i nomi ma risultano già chiesti', () => {
+    const dewey = new FakeSheet([['800', 'Letteratura'], ['853.91', '?']]);
+    const repo = new SheetRepo(sheetWith(HEADERS), genres(), deps, dewey);
+    expect(repo.deweyNames()).toEqual({ 800: 'Letteratura' });
+    expect([...repo.deweyKnownCodes()].sort()).toEqual(['800', '853.91']);
+  });
+});

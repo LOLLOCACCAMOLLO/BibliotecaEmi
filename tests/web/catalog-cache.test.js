@@ -69,16 +69,18 @@ test('completeDeweyNames richiama fillDewey finché restano codici, poi aggiorna
   const answers = [{ added: 50, remaining: 70 }, { added: 50, remaining: 20 }, { added: 20, remaining: 0 }];
   const call = vi.fn(async (action) => (action === 'fillDewey' ? answers.shift() : { books: [], genres: [], dewey: { 800: 'L' } }));
   const progress = [];
-  const total = await completeDeweyNames(call, (p) => progress.push(p));
-  expect(total).toBe(120);
+  const res = await completeDeweyNames(call, (p) => progress.push(p));
+  expect(res).toEqual({ added: 120, remaining: 0 });
   expect(call.mock.calls.filter(([a]) => a === 'fillDewey')).toHaveLength(3);
   expect(progress).toEqual([{ added: 50, remaining: 70 }, { added: 100, remaining: 20 }, { added: 120, remaining: 0 }]);
   expect(loadCatalog().dewey).toEqual({ 800: 'L' });
 });
 
-test('completeDeweyNames si ferma se un giro non aggiunge nulla (AI non disponibile)', async () => {
+test("completeDeweyNames prosegue se un blocco ha solo codici sconosciuti, si ferma se non c'è progresso", async () => {
   const { completeDeweyNames } = await import('../../web/src/catalog-cache.js');
-  const call = vi.fn(async (action) => (action === 'fillDewey' ? { added: 0, remaining: 30 } : { books: [], genres: [] }));
-  await completeDeweyNames(call, () => {});
-  expect(call.mock.calls.filter(([a]) => a === 'fillDewey')).toHaveLength(1);
+  const answers = [{ added: 0, remaining: 30 }, { added: 5, remaining: 10 }, { added: 0, remaining: 10 }];
+  const call = vi.fn(async (action) => (action === 'fillDewey' ? answers.shift() : { books: [], genres: [] }));
+  const res = await completeDeweyNames(call, () => {});
+  expect(call.mock.calls.filter(([a]) => a === 'fillDewey')).toHaveLength(3);
+  expect(res).toEqual({ added: 5, remaining: 10 });
 });

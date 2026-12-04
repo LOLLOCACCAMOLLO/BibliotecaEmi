@@ -8,31 +8,41 @@ import {
   buildClassifyRequest, parseClassifyResponse, clipPlot,
   buildDeweyNamesRequest, parseDeweyNamesResponse,
 } from './ai.js';
-import { RepoError } from './sheet-repo.js';
-import { missingCodes, deweyLevels } from '../../shared/dewey.js';
+import { RepoError, UNKNOWN_DEWEY } from './sheet-repo.js';
+import { deweyLevels } from '../../shared/dewey.js';
 
-const DEWEY_BATCH = 50;
+// Pochi codici per chiamata: la risposta deve arrivare ben prima dei 30 s di attesa del telefono.
+const DEWEY_BATCH = 20;
 
-/** Aggiunge al draft i nomi della catena Dewey del libro (completandoli se mancano). */
-function withDeweyNames(draft, deps) {
-  const code = draft.book?.dewey;
-  if (!code || typeof deps.repo.deweyNames !== 'function') return draft;
-  fillDeweyNames([code], deps);
-  const dict = deps.repo.deweyNames();
-  const deweyNames = Object.fromEntries(deweyLevels(code).filter((c) => dict[c]).map((c) => [c, dict[c]]));
-  return { ...draft, deweyNames };
+/** Livelli dei codici mai chiesti finora (i "?" contano come già chiesti). */
+function deweyToAsk(codes, deps) {
+  const known = deps.repo.deweyKnownCodes?.() ?? new Set(Object.keys(deps.repo.deweyNames?.() ?? {}));
+  return [...new Set(codes.flatMap((c) => deweyLevels(c)))].filter((c) => !known.has(c)).sort();
 }
 
-/** Chiede all'AI i nomi dei livelli Dewey mancanti e li aggiunge al dizionario. Mai bloccante. */
-function fillDeweyNames(codes, deps, max = DEWEY_BATCH) {
-  if (!deps.config.apiKey || typeof deps.repo.deweyNames !== 'function') return { added: 0, remaining: 0 };
-  const missing = missingCodes(codes, deps.repo.deweyNames());
-  const batch = missing.slice(0, max);
+/** Salva i nomi ricevuti; i codici della richiesta rimasti senza nome diventano "?" (non si richiedono più). */
+function storeDeweyNames(batch, response, deps) {
+  const names = parseDeweyNamesResponse(response.status, parseBody(response), batch); // lancia se l'AI fallisce
+  for (const c of batch) if (!names[c]) names[c] = UNKNOWN_DEWEY;
+  deps.repo.addDeweyNames(names);
+  return batch.filter((c) => names[c] !== UNKNOWN_DEWEY).length;
+}
+
+/** Nomi della catena Dewey del libro, presi dal dizionario. */
+function chainNames(code, deps) {
+  const dict = deps.repo.deweyNames?.() ?? {};
+  return Object.fromEntries(deweyLevels(code).filter((c) => dict[c]).map((c) => [c, dict[c]]));
+}
+
+/** Chiede all'AI i nomi Dewey mancanti (un blocco). Mai bloccante: se l'AI fallisce, si riproverà. */
+function fillDeweyNames(codes, deps) {
+  if (!deps.config.apiKey || typeof deps.repo.addDeweyNames !== 'function') return { added: 0, remaining: 0 };
+  const missing = deweyToAsk(codes, deps);
+  const batch = missing.slice(0, DEWEY_BATCH);
   if (!batch.length) return { added: 0, remaining: 0 };
   try {
     const [res] = deps.http.fetchAll([buildDeweyNamesRequest(batch, deps.config)]);
-    const names = parseDeweyNamesResponse(res.status, parseBody(res), batch);
-    return { added: deps.repo.addDeweyNames(names), remaining: missing.length - batch.length };
+    return { added: storeDeweyNames(batch, res, deps), remaining: missing.length - batch.length };
   } catch {
     return { added: 0, remaining: missing.length };
   }
@@ -106,7 +116,10 @@ const actions = {
     const reqs = [];
     if (wantPlot) reqs.push(buildPlotRequest(book, deps.config));
     if (wantClassify) reqs.push(buildClassifyRequest(book, genres, deps.config));
-    if (!reqs.length) return draft;
+    // Nomi Dewey del codice già noto: nella STESSA tornata di richieste, non dopo.
+    const deweyBatch = book.dewey && typeof deps.repo.addDeweyNames === 'function' ? deweyToAsk([book.dewey], deps).slice(0, DEWEY_BATCH) : [];
+    if (deweyBatch.length) reqs.push(buildDeweyNamesRequest(deweyBatch, deps.config));
+    if (!reqs.length) return book.dewey ? { ...draft, deweyNames: chainNames(book.dewey, deps) } : draft;
     const responses = deps.http.fetchAll(reqs);
     let i = 0;
     if (wantPlot) {
@@ -128,7 +141,10 @@ const actions = {
         }
       } catch { /* l'AI è un aiuto, non un requisito */ }
     }
-    return withDeweyNames({ book, status }, deps);
+    if (deweyBatch.length) {
+      try { storeDeweyNames(deweyBatch, responses[i++], deps); } catch { /* si riproverà */ }
+    }
+    return book.dewey ? { book, status, deweyNames: chainNames(book.dewey, deps) } : { book, status };
   },
 
   save(p, deps) {
@@ -141,12 +157,13 @@ const actions = {
     if (p.coverImageBase64 && !book.cover) book.cover = deps.drive.saveCover(p.coverImageBase64);
     const newId = typeof p.newId === 'string' && p.newId.trim() ? p.newId.trim() : undefined;
     const saved = book.id ? deps.repo.update(book) : deps.repo.insert(book, { id: newId });
-    if (saved.dewey) fillDeweyNames([saved.dewey], deps); // nomi della gerarchia, se mancano
     return { book: saved };
   },
 
-  fillDewey(_p, deps) {
-    return fillDeweyNames(deps.repo.list().map((b) => b.dewey).filter(Boolean), deps);
+  /** Nomi Dewey mancanti: dei codici indicati (dopo un salvataggio) o di tutto il catalogo (pulsante). */
+  fillDewey(p, deps) {
+    const codes = Array.isArray(p?.codes) ? p.codes : deps.repo.list().map((b) => b.dewey);
+    return fillDeweyNames(codes.filter(Boolean), deps);
   },
 
   remove(p, deps) {

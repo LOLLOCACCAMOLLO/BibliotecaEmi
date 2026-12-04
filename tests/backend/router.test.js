@@ -230,48 +230,60 @@ describe('Dewey nel servizio', () => {
     expect(handle(req('catalog'), deps).data.dewey).toEqual({ 800: 'Letteratura' });
   });
 
-  test('save con un codice nuovo chiede all\'AI solo i nomi mancanti e li aggiunge', () => {
-    const { deps, calls } = deweyDeps({ http: { fetchAll: (reqs) => { calls.fetchAll.push(reqs); return [namesOk([['850', 'Letterature italiane'], ['853', 'Narrativa italiana']])]; } } });
-    const res = handle(req('save', { book: { title: 'T', dewey: '853' }, suggested: [] }), deps);
-    expect(res.ok).toBe(true);
-    expect(JSON.parse(calls.fetchAll[0][0].payload).messages[0].content[0].text.split('Codici:')[1].trim()).toBe('850, 853');
-    expect(calls.added[0]).toEqual({ 850: 'Letterature italiane', 853: 'Narrativa italiana' });
-  });
-
-  test('save: se l\'AI dei nomi fallisce il libro si salva comunque', () => {
-    const { deps, calls } = deweyDeps({ http: { fetchAll: (reqs) => reqs.map(() => ({ status: 500, body: '' })) } });
+  test('save non aspetta l\'AI dei nomi Dewey (nessuna chiamata)', () => {
+    const { deps, calls } = deweyDeps();
     expect(handle(req('save', { book: { title: 'T', dewey: '853' }, suggested: [] }), deps).ok).toBe(true);
+    expect(calls.fetchAll).toHaveLength(0);
     expect(calls.insert).toHaveLength(1);
   });
 
-  test('save senza dewey o senza chiave AI: nessuna chiamata', () => {
+  test('fillDewey con codes: chiede solo i livelli mai chiesti di quei codici', () => {
+    const { deps, calls } = deweyDeps({ http: { fetchAll: (reqs) => { calls.fetchAll.push(reqs); return [namesOk([['850', 'Letterature italiane'], ['853', 'Narrativa italiana']])]; } } });
+    deps.repo.deweyKnownCodes = () => new Set(['800']);
+    const res = handle(req('fillDewey', { codes: ['853'] }), deps);
+    expect(JSON.parse(calls.fetchAll[0][0].payload).messages[0].content[0].text.split('Codici:')[1].trim()).toBe('850, 853');
+    expect(res.data).toEqual({ added: 2, remaining: 0 });
+  });
+
+  test('codici che l\'AI non sa nominare: segnati "?" e mai richiesti di nuovo', () => {
+    const { deps, calls } = deweyDeps({ http: { fetchAll: (reqs) => { calls.fetchAll.push(reqs); return [namesOk([['850', 'Letterature italiane']])]; } } });
+    deps.repo.deweyKnownCodes = () => new Set(['800']);
+    handle(req('fillDewey', { codes: ['853'] }), deps);
+    expect(calls.added[0]).toEqual({ 850: 'Letterature italiane', 853: '?' });
+  });
+
+  test('fillDewey senza chiave AI: nessuna chiamata', () => {
     const { deps, calls } = deweyDeps();
-    handle(req('save', { book: { title: 'T' }, suggested: [] }), deps);
+    deps.repo.deweyKnownCodes = () => new Set();
     deps.config.apiKey = '';
-    handle(req('save', { book: { title: 'T', dewey: '853' }, suggested: [] }), deps);
+    expect(handle(req('fillDewey', { codes: ['853'] }), deps).data).toEqual({ added: 0, remaining: 0 });
     expect(calls.fetchAll).toHaveLength(0);
   });
 
-  test('fillDewey: 120 codici mancanti → ne completa 50, ne restano 70', () => {
+  test('fillDewey su tutto il catalogo: blocchi da 20 codici', () => {
     const { deps, calls } = deweyDeps({
-      http: { fetchAll: (reqs) => { calls.fetchAll.push(reqs); const asked = JSON.parse(reqs[0].payload).messages[0].content[0].text.match(/\b\d{3}\b/g); return [namesOk(asked.map((c) => [c, 'Nome ' + c]))]; } },
+      http: { fetchAll: (reqs) => { calls.fetchAll.push(reqs); const asked = JSON.parse(reqs[0].payload).messages[0].content[0].text.split('Codici:')[1].split(',').map((c) => c.trim()); return [namesOk(asked.map((c) => [c, 'Nome ' + c]))]; } },
     });
     deps.repo.list = () => Array.from({ length: 120 }, (_, i) => ({ id: String(i), title: 'x', dewey: String(100 + i) }));
-    deps.repo.deweyNames = () => ({});
+    deps.repo.deweyKnownCodes = () => new Set();
     const res = handle(req('fillDewey'), deps);
     expect(calls.fetchAll).toHaveLength(1);
-    expect(res.data).toEqual({ added: 50, remaining: 70 });
+    expect(res.data).toEqual({ added: 20, remaining: 100 });
   });
 
-  test('enrich: completa i nomi Dewey del codice e restituisce la catena (deweyNames)', () => {
+  test('enrich: i nomi Dewey partono INSIEME alle altre richieste AI (un solo fetchAll)', () => {
     const { deps, calls } = deweyDeps({
       http: { fetchAll: (reqs) => { calls.fetchAll.push(reqs); return reqs.map((r) => (JSON.parse(r.payload).messages[0].content[0].text.includes('Codici:') ? namesOk([['850', 'Letterature italiane'], ['853', 'Narrativa italiana']]) : aiOk({ plot: 'P' }))); } },
     });
     let dict = { 800: 'Letteratura' };
     deps.repo.deweyNames = () => dict;
+    deps.repo.deweyKnownCodes = () => new Set(Object.keys(dict));
     deps.repo.addDeweyNames = (m) => { dict = { ...dict, ...m }; return Object.keys(m).length; };
     const draft = { book: { ...emptyBook(), title: 'T', dewey: '853', genre: 'Romanzo' }, status: { title: 'archive', dewey: 'archive', genre: 'archive', plot: 'missing' } };
     const res = handle(req('enrich', { draft, genres: ['Romanzo'] }), deps);
+    expect(calls.fetchAll).toHaveLength(1);
+    expect(calls.fetchAll[0]).toHaveLength(2);
     expect(res.data.deweyNames).toEqual({ 800: 'Letteratura', 850: 'Letterature italiane', 853: 'Narrativa italiana' });
+    expect(res.data.book.plot).toBe('P');
   });
 });

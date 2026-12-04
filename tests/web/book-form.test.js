@@ -228,3 +228,29 @@ describe('catena Dewey nella scheda', () => {
     expect(chainText(el).startsWith('800 Letteratura › 850')).toBe(true);
   });
 });
+
+test('dopo il salvataggio chiede i nomi Dewey in background, senza aspettare', async () => {
+  const { el, deps, onDone } = mount();
+  let release;
+  deps.call.mockImplementation(async (action, p) => {
+    if (action === 'fillDewey') return new Promise((r) => { release = r; }); // risposta lenta
+    return { book: { ...p.book, id: 'n' } };
+  });
+  el.querySelector('button.save').click();
+  await flush();
+  expect(onDone).toHaveBeenCalled(); // non ha aspettato fillDewey
+  expect(deps.call).toHaveBeenCalledWith('fillDewey', { codes: ['853.914'] });
+  release({ added: 0, remaining: 0 });
+});
+
+test('un errore di fillDewey in background non disturba', async () => {
+  const { el, deps, onDone } = mount();
+  deps.call.mockImplementation(async (action, p) => {
+    if (action === 'fillDewey') throw new ApiError('NETWORK', 'x');
+    return { book: { ...p.book, id: 'n' } };
+  });
+  el.querySelector('button.save').click();
+  await flush();
+  expect(onDone).toHaveBeenCalled();
+  expect(el.querySelector('.error').hidden).toBe(true);
+});

@@ -144,10 +144,14 @@ const tabs = {
       fillOut.hidden = false;
       fillOut.textContent = 'Sto chiedendo i nomi…';
       try {
-        const total = await completeDeweyNames(call, ({ added, remaining }) => {
+        const { added: total, remaining } = await completeDeweyNames(call, ({ added, remaining }) => {
           fillOut.textContent = `Nomi aggiunti: ${added}${remaining ? ` · ne mancano ${remaining}…` : ''}`;
         });
-        fillOut.textContent = total ? `Fatto: ${total} nomi aggiunti.` : "Tutti i nomi erano già presenti (o l'AI non è disponibile).";
+        fillOut.textContent = remaining
+          ? `Aggiunti ${total} nomi; ${remaining} non completati (AI non disponibile?). Puoi riprovare più tardi.`
+          : total
+            ? `Fatto: ${total} nomi aggiunti. I codici che l'AI non conosce sono segnati con "?" nella scheda Dewey del foglio.`
+            : 'Tutti i nomi erano già presenti.';
       } catch (err) {
         fillOut.textContent = `Non riuscito: ${err.message}`;
       } finally {

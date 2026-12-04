@@ -28,6 +28,8 @@ function normalizeDeweyCode(v) {
   return m ? m[1].padStart(3, '0') + (m[2] ?? '') : '';
 }
 
+export const UNKNOWN_DEWEY = '?';
+
 const isBlankRow = (row) => !row.some((c) => cellToString(c).trim() !== '');
 
 export class SheetRepo {
@@ -43,8 +45,8 @@ export class SheetRepo {
     this.deweySheet = deweySheet;
   }
 
-  /** Dizionario Dewey (codice → nome) dalla scheda "Dewey". */
-  deweyNames() {
+  /** Righe della scheda "Dewey": codice → nome ("?" = già chiesto all'AI, nome sconosciuto). */
+  _deweyRows() {
     if (!this.deweySheet) return {};
     const out = {};
     for (const [rawCode, rawName] of this.deweySheet.getDataRange().getValues()) {
@@ -55,23 +57,37 @@ export class SheetRepo {
     return out;
   }
 
-  /** Aggiunge i nomi dei codici non ancora presenti (mai sovrascrive). @returns {number} quanti aggiunti */
+  /** Dizionario Dewey per l'app: solo i nomi veri (senza i "?"). */
+  deweyNames() {
+    return Object.fromEntries(Object.entries(this._deweyRows()).filter(([, n]) => n !== UNKNOWN_DEWEY));
+  }
+
+  /** Codici già presenti nella scheda, nomi "?" compresi: non vanno chiesti di nuovo. */
+  deweyKnownCodes() {
+    return new Set(Object.keys(this._deweyRows()));
+  }
+
+  /**
+   * Aggiunge i codici non ancora presenti (mai sovrascrive), tutti in UNA scrittura e come testo
+   * (Sheets trasformerebbe "1945-1999" o "020" in data/numero). @returns {number} quanti aggiunti
+   */
   addDeweyNames(map) {
     if (!this.deweySheet) return 0;
-    const existing = this.deweyNames();
-    let row = this.deweySheet.getLastRow();
-    let added = 0;
+    const existing = this.deweyKnownCodes();
+    const rows = [];
     for (const [rawCode, rawName] of Object.entries(map ?? {})) {
       const code = normalizeDeweyCode(rawCode);
       const name = String(rawName ?? '').trim();
-      if (!code || !name || code in existing) continue;
-      row += 1;
-      this.deweySheet.getRange(row, 1).setNumberFormat('@');
-      this.deweySheet.getRange(row, 1, 1, 2).setValues([[code, name]]);
-      existing[code] = name;
-      added += 1;
+      if (!code || !name || existing.has(code)) continue;
+      existing.add(code);
+      rows.push([code, name]);
     }
-    return added;
+    if (!rows.length) return 0;
+    const first = this.deweySheet.getLastRow() + 1;
+    const range = this.deweySheet.getRange(first, 1, rows.length, 2);
+    range.setNumberFormat('@');
+    range.setValues(rows);
+    return rows.length;
   }
 
   /** Ricalcolata a ogni chiamata: vede subito le modifiche del manutentore. */

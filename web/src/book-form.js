@@ -196,6 +196,8 @@ export function renderBookForm(container, draft, opts) {
     try {
       const res = await deps.call('save', payload);
       deps.upsertLocal(res.book);
+      // Nomi della gerarchia Dewey: in background, senza far aspettare il salvataggio.
+      if (res.book?.dewey) Promise.resolve().then(() => deps.call('fillDewey', { codes: [res.book.dewey] })).catch(() => {});
       opts.onDone(res.book);
     } catch (err) {
       showError(err?.message || 'Errore durante il salvataggio: riprova');

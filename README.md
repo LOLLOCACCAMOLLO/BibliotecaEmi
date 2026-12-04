@@ -128,6 +128,7 @@ Autorizza i permessi (foglio, Drive, richieste esterne) e copia l'**URL** che fi
 - **Colonna "Campi suggeriti":** elenca i campi che arrivano dall'AI o da un'edizione incerta (libro senza ISBN). Ti serve per sapere quanto fidarti di un dato.
 - **Generi:** aggiungi o togli voci nella scheda `Generi`. L'AI propone solo generi di quell'elenco.
 - **Autori:** l'ordinamento usa il cognome. "Cognome, Nome" è sempre interpretato bene; "Nome Cognome" usa l'ultima parola, quindi per cognomi composti conviene scrivere "Tomasi di Lampedusa, Giuseppe".
+- **Scheda `Dewey`:** creata dal servizio da sola. Colonna A codice, colonna B nome del settore (es. `850 | Letterature italiana…`), compilata dall'AI solo per i codici nuovi. Puoi **correggere i nomi**: valgono per tutti i libri e non vengono mai sovrascritti. Un nome **`?`** significa "l'AI non lo conosce": sostituiscilo con il nome giusto quando vuoi. Il pulsante **Impostazioni › Completa nomi Dewey** riempie i nomi mancanti per i libri già salvati.
 - **Cambiare modello AI:** modifica `MODEL_VISION` / `MODEL_TEXT` nelle Proprietà script. Non serve aggiornare l'app.
 - **Aggiornamenti dell'app:** il telefono li vede alla **seconda** apertura dopo la pubblicazione, perché l'app si apre prima dalla copia salvata (così funziona anche senza rete).
 

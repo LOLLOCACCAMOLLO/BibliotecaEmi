@@ -10,6 +10,7 @@ export class FakeSheet {
     this.formats = []; // {row, col, format}
     this.formulas = { ...formulas }; // "r,c" → formula (es. "=HYPERLINK(...)")
     this.writes = []; // {row, col}
+    this.setValuesCalls = 0;
   }
   _width() {
     return Math.max(0, ...this.rows.map((r) => r.length));
@@ -40,6 +41,7 @@ export class FakeSheet {
     const sheet = this;
     return {
       setValues(values) {
+        sheet.setValuesCalls += 1;
         for (let r = 0; r < nr; r++) {
           const target = sheet.rows[row - 1 + r] ?? (sheet.rows[row - 1 + r] = []);
           for (let c = 0; c < nc; c++) {
