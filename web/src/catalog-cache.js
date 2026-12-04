@@ -3,14 +3,19 @@ import { call as defaultCall } from './api.js';
 import { findOwned } from '../../shared/dedupe.js';
 
 const KEY = 'appLibri.catalog';
-const EMPTY = () => ({ books: [], genres: [], updatedAt: null });
+const EMPTY = () => ({ books: [], genres: [], dewey: {}, updatedAt: null });
 
 /** @returns {{books: object[], genres: string[], updatedAt: string|null}} */
 export function loadCatalog() {
   try {
     const c = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (!c || !Array.isArray(c.books)) return EMPTY();
-    return { books: c.books, genres: Array.isArray(c.genres) ? c.genres : [], updatedAt: c.updatedAt ?? null };
+    return {
+      books: c.books,
+      genres: Array.isArray(c.genres) ? c.genres : [],
+      dewey: c.dewey && typeof c.dewey === 'object' ? c.dewey : {},
+      updatedAt: c.updatedAt ?? null,
+    };
   } catch {
     return EMPTY();
   }
@@ -30,8 +35,8 @@ let memory = null;
 /** Aggiorna dal backend; senza rete restituisce la cache. */
 export async function refreshCatalog(call = defaultCall) {
   try {
-    const { books, genres } = await call('catalog', {});
-    const c = { books: books ?? [], genres: genres ?? [], updatedAt: new Date().toISOString() };
+    const { books, genres, dewey } = await call('catalog', {});
+    const c = { books: books ?? [], genres: genres ?? [], dewey: dewey ?? {}, updatedAt: new Date().toISOString() };
     store(c);
     return c;
   } catch {
@@ -55,4 +60,12 @@ export function removeLocal(id) {
 
 export function findOwnedLocal(probe) {
   return findOwned(loadCatalog().books, probe);
+}
+
+/** Aggiunge nomi Dewey arrivati con l'arricchimento (senza aspettare il prossimo aggiornamento). */
+export function mergeDeweyLocal(names) {
+  if (!names || !Object.keys(names).length) return;
+  const c = loadCatalog();
+  c.dewey = { ...c.dewey, ...names };
+  store(c);
 }

@@ -24,7 +24,8 @@ function h(tag, attrs = {}, text) {
 
 function openBook(el, book, back) {
   window.scrollTo?.(0, 0);
-  renderBookForm(el, { book, status: {} }, { genres: loadCatalog().genres, mode: 'edit', onDone: back });
+  const { genres, dewey } = loadCatalog();
+  renderBookForm(el, { book, status: {} }, { genres, dewey, mode: 'edit', onDone: back });
 }
 
 function manualDraft() {
@@ -85,7 +86,8 @@ const tabs = {
         camera?.stop();
         camera = null;
         window.scrollTo?.(0, 0);
-        return renderBookForm(el, draft, { genres: loadCatalog().genres, coverImageBase64, allowDuplicate, mode: 'new', onDone: backToScan });
+        const { genres, dewey } = loadCatalog();
+        return renderBookForm(el, draft, { genres, dewey, coverImageBase64, allowDuplicate, mode: 'new', onDone: backToScan });
       },
     };
 

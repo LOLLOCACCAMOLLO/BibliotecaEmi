@@ -1,7 +1,8 @@
 // Scheda unica di conferma/modifica (layout "A"): campi suggeriti in giallo, mancanti in rosso.
 import { EDITABLE_KEYS, HEADER_BY_KEY, KEY_BY_HEADER } from '../../shared/fields.js';
 import { call as realCall } from './api.js';
-import { upsertLocal as realUpsert, removeLocal as realRemove, findOwnedLocal } from './catalog-cache.js';
+import { upsertLocal as realUpsert, removeLocal as realRemove, findOwnedLocal, mergeDeweyLocal } from './catalog-cache.js';
+import { deweyChain } from '../../shared/dewey.js';
 
 const LABELS = { ...HEADER_BY_KEY, title: 'Titolo' };
 const NUMERIC = ['year', 'pages'];
@@ -52,6 +53,7 @@ export function renderBookForm(container, draft, opts) {
     removeLocal: realRemove,
     confirm: (m) => window.confirm(m),
     findOwned: findOwnedLocal,
+    mergeDewey: mergeDeweyLocal,
     ...(opts.deps ?? {}),
   };
   const book = { ...draft.book };
@@ -110,10 +112,20 @@ export function renderBookForm(container, draft, opts) {
       status[k] = input.value.trim() ? 'manual' : 'missing';
       paint(k);
       if (k === 'title' || k === 'author') refreshHead();
+      if (k === 'dewey') refreshChain();
     };
     input.addEventListener('input', onEdit);
     input.addEventListener('change', onEdit);
     return input;
+  }
+
+  // Catena della classificazione Dewey (800 Letteratura › 850 … › 853 …), sotto il campo.
+  let deweyDict = { ...(opts.dewey ?? {}) };
+  const chainEl = h('div', { class: 'dewey-chain' });
+  function refreshChain() {
+    const chain = deweyChain(book.dewey, deweyDict);
+    chainEl.hidden = !chain.length;
+    chainEl.textContent = chain.map((c) => (c.name ? `${c.code} ${c.name}` : c.code)).join(' › ');
   }
 
   for (const k of EDITABLE_KEYS) {
@@ -126,6 +138,7 @@ export function renderBookForm(container, draft, opts) {
     inputs[k] = input;
     paint(k);
     form.append(row);
+    if (k === 'dewey') form.append(chainEl);
   }
 
   const more = h('div', { class: 'more-actions' });
@@ -142,6 +155,7 @@ export function renderBookForm(container, draft, opts) {
   form.append(more, actions);
   container.append(form);
   refreshHead();
+  refreshChain();
 
   const showError = (msg) => {
     errorBox.textContent = msg;
@@ -221,6 +235,11 @@ export function renderBookForm(container, draft, opts) {
         paint(k);
       }
       if (next.book?.cover && !book.cover) book.cover = next.book.cover;
+      if (next.deweyNames) {
+        deweyDict = { ...deweyDict, ...next.deweyNames };
+        deps.mergeDewey(next.deweyNames);
+      }
+      refreshChain();
       refreshHead();
     },
   };

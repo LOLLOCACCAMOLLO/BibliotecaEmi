@@ -200,3 +200,31 @@ test('dopo "Aggiungi comunque" (allowDuplicate) non chiede di nuovo', async () =
   expect(deps.confirm).not.toHaveBeenCalled();
   expect(deps.call).toHaveBeenCalled();
 });
+
+describe('catena Dewey nella scheda', () => {
+  const chainText = (el) => el.querySelector('.dewey-chain')?.textContent ?? null;
+  test('mostra la catena con i nomi del dizionario', () => {
+    const { el } = mount(base(), { dewey: { 800: 'Letteratura', 850: 'Letterature italiane', 853: 'Narrativa italiana' } });
+    expect(chainText(el)).toBe('800 Letteratura › 850 Letterature italiane › 853 Narrativa italiana › 853.9 › 853.91 › 853.914');
+  });
+  test('senza dizionario mostra i soli numeri', () => {
+    const { el } = mount(base());
+    expect(chainText(el)).toBe('800 › 850 › 853 › 853.9 › 853.91 › 853.914');
+  });
+  test('si aggiorna quando si corregge il codice; codice malformato → nessuna catena', () => {
+    const { el } = mount(base(), { dewey: { 900: 'Storia' } });
+    input(el, 'dewey').value = '945';
+    input(el, 'dewey').dispatchEvent(new Event('input'));
+    expect(chainText(el)).toBe('900 Storia › 940 › 945');
+    input(el, 'dewey').value = '9x';
+    input(el, 'dewey').dispatchEvent(new Event('input'));
+    expect(el.querySelector('.dewey-chain').hidden).toBe(true);
+  });
+  test('applyEnrichment con deweyNames aggiorna la catena', () => {
+    const { el, api } = mount(base());
+    const next = base();
+    next.deweyNames = { 800: 'Letteratura' };
+    api.applyEnrichment(next);
+    expect(chainText(el).startsWith('800 Letteratura › 850')).toBe(true);
+  });
+});

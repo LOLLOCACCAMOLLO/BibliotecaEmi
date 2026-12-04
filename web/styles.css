@@ -106,3 +106,4 @@ h1 .count { font-size: 14px; font-weight: 400; color: var(--muted); }
 /* Impostazioni */
 .settings label { display: block; margin: 14px 0 4px; color: var(--muted); font-size: 14px; }
 .settings input { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.dewey-chain { font-size: 13px; color: var(--muted); padding: 2px 0 8px; border-bottom: 1px solid var(--line); line-height: 1.35; }

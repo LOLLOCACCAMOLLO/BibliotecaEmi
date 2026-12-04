@@ -6,7 +6,7 @@ const books = [{ id: '1', title: 'Il Gattopardo', author: 'Giuseppe Tomasi di La
 
 beforeEach(() => localStorage.clear());
 
-test('catalogo vuoto all\'inizio', () => expect(loadCatalog()).toEqual({ books: [], genres: [], updatedAt: null }));
+test('catalogo vuoto all\'inizio', () => expect(loadCatalog()).toEqual({ books: [], genres: [], dewey: {}, updatedAt: null }));
 
 test('refreshCatalog salva libri e generi', async () => {
   const call = vi.fn(async () => ({ books, genres: ['Romanzo'] }));
@@ -48,4 +48,18 @@ test('findOwnedLocal funziona offline sulla cache', async () => {
 test('localStorage corrotto → catalogo vuoto, senza eccezioni', () => {
   localStorage.setItem('appLibri.catalog', '{non json');
   expect(loadCatalog().books).toEqual([]);
+});
+
+test('il catalogo conserva il dizionario Dewey; cache vecchia senza dizionario → {}', async () => {
+  await refreshCatalog(async () => ({ books: [], genres: [], dewey: { 800: 'Letteratura' } }));
+  expect(loadCatalog().dewey).toEqual({ 800: 'Letteratura' });
+  localStorage.setItem('appLibri.catalog', JSON.stringify({ books: [], genres: [] }));
+  expect(loadCatalog().dewey).toEqual({});
+});
+
+test('mergeDeweyLocal aggiunge nomi senza perdere quelli esistenti', async () => {
+  const { mergeDeweyLocal } = await import('../../web/src/catalog-cache.js');
+  await refreshCatalog(async () => ({ books: [], genres: [], dewey: { 800: 'Letteratura' } }));
+  mergeDeweyLocal({ 850: 'Letterature italiane' });
+  expect(loadCatalog().dewey).toEqual({ 800: 'Letteratura', 850: 'Letterature italiane' });
 });
