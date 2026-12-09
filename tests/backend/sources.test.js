@@ -108,3 +108,8 @@ test('parseSource: status non 200 o body non JSON → null', () => {
   expect(parseSource('google', { status: 429, body: '{}' })).toBeNull();
   expect(parseSource('sbn', { status: 200, body: '<html>' })).toBeNull();
 });
+
+test('parseOpenLibrary pulisce il Dewey con segni di segmentazione', () => {
+  const json = { 'ISBN:1': { title: 'T', classifications: { dewey_decimal_class: ['780/.3'] } } };
+  expect(parseOpenLibrary(json, '1').dewey).toBe('780.3');
+});

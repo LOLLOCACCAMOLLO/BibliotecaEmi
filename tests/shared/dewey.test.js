@@ -55,3 +55,22 @@ test('sectorTree: discesa fino ai libri', () => {
 });
 test('sectorTree percorso "senza classificazione"', () =>
   expect(sectorTree(books, dict, ['none']).books.map((b) => b.id)).toEqual(['e']));
+
+describe('correzioni', () => {
+  test('codici con i segni di segmentazione (780/.3, 853\'.914) si leggono come 780.3 e 853.914', () => {
+    expect(deweyLevels('780/.3')).toEqual(['700', '780', '780.3']);
+    expect(deweyLevels("853'.914")).toEqual(deweyLevels('853.914'));
+    expect(sectorTree([{ id: 'x', dewey: '780/.3' }], {}, []).unclassified).toBe(0);
+  });
+
+  test('divisione uguale alla classe (800): segnata come "opere generali", briciole senza doppioni', () => {
+    const books = [{ id: 'g', dewey: '800' }, { id: 'h', dewey: '853' }];
+    const dict = { 800: 'Letteratura', 850: 'Letterature italiane' };
+    expect(sectorTree(books, dict, ['800']).groups).toEqual([
+      { code: '800', name: 'Letteratura', count: 1, general: true },
+      { code: '850', name: 'Letterature italiane', count: 1 },
+    ]);
+    expect(sectorTree(books, dict, ['800', '800']).crumbs).toEqual([{ code: '800', name: 'Letteratura' }]);
+    expect(sectorTree(books, dict, ['800', '800', '800']).crumbs).toEqual([{ code: '800', name: 'Letteratura' }]);
+  });
+});

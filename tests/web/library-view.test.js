@@ -163,3 +163,19 @@ describe('vista Settori', () => {
     expect(rows(el)[0]).toBe('8003 ›');
   });
 });
+
+describe('settori: casi limite', () => {
+  test('settore rimasto vuoto: messaggio corretto', () => {
+    document.body.innerHTML = '<div id="c"></div>';
+    const el = document.getElementById('c');
+    renderLibrary(el, { books: [{ id: '1', title: 'A', dewey: '853' }], dewey: {}, onOpen: vi.fn(), state: { view: 'sectors', sectorPath: ['900'] } });
+    expect(el.querySelector('.empty').textContent).toBe('Nessun libro in questo settore');
+  });
+
+  test('gruppo "opere generali" etichettato come tale', () => {
+    document.body.innerHTML = '<div id="c"></div>';
+    const el = document.getElementById('c');
+    renderLibrary(el, { books: [{ id: '1', title: 'A', dewey: '800' }], dewey: { 800: 'Letteratura' }, onOpen: vi.fn(), state: { view: 'sectors', sectorPath: ['800'] } });
+    expect(el.querySelector('.sector-row .label').textContent).toBe('800 Letteratura (opere generali)');
+  });
+});

@@ -87,9 +87,14 @@ export function renderLibrary(container, opts) {
       r.addEventListener('click', onClick);
       return r;
     };
-    for (const g of tree.groups) list.append(sectorRow(g.name ? `${g.code} ${g.name}` : g.code, g.count, () => goTo([...sectorPath, g.code])));
+    for (const g of tree.groups) {
+      const label = (g.name ? `${g.code} ${g.name}` : g.code) + (g.general ? ' (opere generali)' : '');
+      list.append(sectorRow(label, g.count, () => goTo([...sectorPath, g.code])));
+    }
     if (tree.unclassified) list.append(sectorRow('Senza classificazione', tree.unclassified, () => goTo([UNCLASSIFIED])));
-    if (!tree.groups.length && !tree.unclassified) list.append(h('p', { class: 'empty' }, 'Nessun libro ancora: tocca Scansiona per iniziare'));
+    if (!tree.groups.length && !tree.unclassified) {
+      list.append(h('p', { class: 'empty' }, sectorPath.length ? 'Nessun libro in questo settore' : 'Nessun libro ancora: tocca Scansiona per iniziare'));
+    }
   }
 
   function renderChips() {

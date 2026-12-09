@@ -1,5 +1,6 @@
 ﻿// Archivi bibliografici: costruzione delle richieste e parsing delle risposte.
 import { normalizeIsbn } from '../../shared/isbn.js';
+import { cleanDewey } from '../../shared/dewey.js';
 
 const LANGUAGES = { it: 'Italiano', en: 'Inglese', fr: 'Francese', de: 'Tedesco', es: 'Spagnolo' };
 const SBN_LANGUAGES = { italiano: 'Italiano', inglese: 'Inglese', francese: 'Francese', tedesco: 'Tedesco', spagnolo: 'Spagnolo' };
@@ -84,7 +85,7 @@ export function parseOpenLibrary(json, isbn) {
     publisher: nameOf((r.publishers ?? [])[0]),
     pages: r.number_of_pages,
     year: yearOf(r.publish_date),
-    dewey: (r.classifications?.dewey_decimal_class ?? r.dewey_decimal_class ?? [])[0],
+    dewey: cleanDewey((r.classifications?.dewey_decimal_class ?? r.dewey_decimal_class ?? [])[0]),
     series: nameOf((r.series ?? [])[0]),
     cover: https(r.cover?.medium ?? r.cover?.large),
   });

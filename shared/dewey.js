@@ -3,8 +3,13 @@
 const VALID = /^(\d{3})(?:\.(\d+))?$/;
 export const UNCLASSIFIED = 'none';
 
+/** Toglie i segni di segmentazione delle edizioni Dewey ("780/.3", "853'.914") e la virgola decimale. */
+export function cleanDewey(code) {
+  return String(code ?? '').trim().replace(/[/']/g, '').replace(',', '.');
+}
+
 function parse(code) {
-  const m = String(code ?? '').trim().replace(',', '.').match(VALID);
+  const m = cleanDewey(code).match(VALID);
   return m ? { section: m[1], decimals: m[2] ?? '' } : null;
 }
 
@@ -51,14 +56,18 @@ export function sectorTree(books, dict, path) {
     const k = keys(b.dewey);
     return k && path.every((p, i) => k[i] === p);
   });
-  const crumbs = path.map((c) => ({ code: c, name: name(c) }));
+  // Briciole senza doppioni: per un libro "800" classe, divisione e sezione hanno lo stesso codice.
+  const crumbs = path.filter((c, i) => c !== path[i - 1]).map((c) => ({ code: c, name: name(c) }));
   if (path.length >= 3) return { crumbs, groups: [], books: inPath, unclassified: 0 };
   const counts = new Map();
   for (const b of inPath) {
     const g = keys(b.dewey)[path.length];
     counts.set(g, (counts.get(g) ?? 0) + 1);
   }
-  const groups = [...counts.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([code, count]) => ({ code, name: name(code), count }));
+  const parent = path[path.length - 1];
+  const groups = [...counts.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([code, count]) => (code === parent ? { code, name: name(code), count, general: true } : { code, name: name(code), count }));
   const unclassified = path.length === 0 ? books.filter((b) => !keys(b.dewey)).length : 0;
   return { crumbs, groups, books: null, unclassified };
 }
