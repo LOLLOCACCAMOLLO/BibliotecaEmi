@@ -84,3 +84,14 @@ test("completeDeweyNames prosegue se un blocco ha solo codici sconosciuti, si fe
   expect(call.mock.calls.filter(([a]) => a === 'fillDewey')).toHaveLength(3);
   expect(res).toEqual({ added: 5, remaining: 10 });
 });
+
+test('completeCovers prosegue con after finché remaining è 0, poi aggiorna il catalogo', async () => {
+  const { completeCovers } = await import('../../web/src/catalog-cache.js');
+  const answers = [{ updated: 4, checked: 10, lastId: 'b09', remaining: 3, skippedNoIsbn: 2 }, { updated: 1, checked: 3, lastId: 'b12', remaining: 0, skippedNoIsbn: 2 }];
+  const call = vi.fn(async (action) => (action === 'fillCovers' ? answers.shift() : { books: [], genres: [] }));
+  const progress = [];
+  const res = await completeCovers(call, (p) => progress.push(p));
+  expect(call.mock.calls.filter(([a]) => a === 'fillCovers').map(([, p]) => p)).toEqual([{}, { after: 'b09' }]);
+  expect(res).toEqual({ updated: 5, checked: 13, skippedNoIsbn: 2 });
+  expect(progress.at(-1)).toEqual({ updated: 5, checked: 13, remaining: 0 });
+});

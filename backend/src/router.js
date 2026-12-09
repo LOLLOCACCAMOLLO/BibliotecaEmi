@@ -13,6 +13,7 @@ import { deweyLevels } from '../../shared/dewey.js';
 
 // Pochi codici per chiamata: la risposta deve arrivare ben prima dei 30 s di attesa del telefono.
 const DEWEY_BATCH = 20;
+const COVER_BATCH = 10;
 
 /** Livelli dei codici mai chiesti finora (i "?" contano come già chiesti). */
 function deweyToAsk(codes, deps) {
@@ -164,6 +165,37 @@ const actions = {
   fillDewey(p, deps) {
     const codes = Array.isArray(p?.codes) ? p.codes : deps.repo.list().map((b) => b.dewey);
     return fillDeweyNames(codes.filter(Boolean), deps);
+  },
+
+  /**
+   * Copertine mancanti (pulsante): 10 libri con ISBN alla volta, ordinati per ID; "after" = ultimo ID già visto.
+   * Google Books prima, poi Open Library. Senza ISBN si salta (il titolo darebbe la copertina di un'altra edizione).
+   */
+  fillCovers(p, deps) {
+    const digits = (v) => String(v ?? '').replace(/[^0-9X]/gi, '');
+    const missing = deps.repo.list().filter((b) => !String(b.cover ?? '').trim());
+    const withIsbn = missing.filter((b) => digits(b.isbn).length >= 10).sort((x, y) => String(x.id).localeCompare(String(y.id)));
+    const skippedNoIsbn = missing.length - withIsbn.length;
+    const after = typeof p?.after === 'string' ? p.after : '';
+    const pending = withIsbn.filter((b) => String(b.id) > after);
+    const batch = pending.slice(0, COVER_BATCH);
+    if (!batch.length) return { updated: 0, checked: 0, lastId: after, remaining: 0, skippedNoIsbn };
+    const perBook = batch.map((b) => buildIsbnRequests(digits(b.isbn), deps.config).filter((r) => r.name !== 'sbn'));
+    const responses = deps.http.fetchAll(perBook.flat());
+    let k = 0;
+    let updated = 0;
+    batch.forEach((b, i) => {
+      let cover = '';
+      for (const r of perBook[i]) {
+        const data = parseSource(r.name, responses[k++], digits(b.isbn));
+        if (!cover && data?.cover) cover = data.cover;
+      }
+      if (cover) {
+        deps.repo.update({ id: b.id, cover });
+        updated += 1;
+      }
+    });
+    return { updated, checked: batch.length, lastId: batch[batch.length - 1].id, remaining: pending.length - batch.length, skippedNoIsbn };
   },
 
   /** Diagnosi: come rispondono gli archivi al servizio (pulsante "Verifica fonti"). Mai la chiave. */

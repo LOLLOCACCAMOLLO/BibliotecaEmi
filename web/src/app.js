@@ -1,7 +1,7 @@
 // Shell dell'app: tab Biblioteca / Scansiona / Impostazioni.
 import { getSettings, saveSettings } from './settings.js';
 import { call } from './api.js';
-import { loadCatalog, refreshCatalog, findOwnedLocal, completeDeweyNames } from './catalog-cache.js';
+import { loadCatalog, refreshCatalog, findOwnedLocal, completeDeweyNames, completeCovers } from './catalog-cache.js';
 import { renderLibrary } from './library-view.js';
 import { formatDiag } from './diag.js';
 import { renderBookForm } from './book-form.js';
@@ -138,6 +138,11 @@ const tabs = {
         <p class="muted" id="fillDeweyOut" hidden></p>
       </div>
       <div class="notice">
+        <p><b>Copertine</b><br><span class="muted">Cerca su Google Books e Open Library le copertine dei libri già salvati che non ce l'hanno (solo libri con ISBN).</span></p>
+        <button class="btn secondary" type="button" id="fillCovers">Cerca copertine mancanti</button>
+        <p class="muted" id="fillCoversOut" hidden></p>
+      </div>
+      <div class="notice">
         <p><b>Verifica fonti</b><br><span class="muted">Controlla che Google Books, Open Library e SBN rispondano al servizio.</span></p>
         <button class="btn secondary" type="button" id="diag">Verifica fonti</button>
         <pre class="diag-out" id="diagOut" hidden></pre>
@@ -155,6 +160,26 @@ const tabs = {
         diagOut.textContent = `Non riuscito: ${err.message}`;
       } finally {
         diagBtn.disabled = false;
+      }
+    });
+    const coversBtn = el.querySelector('#fillCovers');
+    const coversOut = el.querySelector('#fillCoversOut');
+    coversBtn.addEventListener('click', async () => {
+      coversBtn.disabled = true;
+      coversOut.hidden = false;
+      coversOut.textContent = 'Cerco le copertine…';
+      try {
+        const { updated, checked, skippedNoIsbn } = await completeCovers(call, (p) => {
+          coversOut.textContent = `Controllati ${p.checked} libri, copertine trovate: ${p.updated}${p.remaining ? ` · ne restano ${p.remaining}…` : ''}`;
+        });
+        const noIsbn = skippedNoIsbn ? ` ${skippedNoIsbn} libri senza ISBN non sono stati cercati.` : '';
+        coversOut.textContent = checked
+          ? `Fatto: ${updated} copertine trovate su ${checked} libri controllati.${noIsbn}`
+          : `Nessun libro con ISBN senza copertina.${noIsbn}`;
+      } catch (err) {
+        coversOut.textContent = `Non riuscito: ${err.message}`;
+      } finally {
+        coversBtn.disabled = false;
       }
     });
     const fillBtn = el.querySelector('#fillDewey');

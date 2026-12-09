@@ -308,3 +308,45 @@ describe('diagnosi fonti', () => {
     expect(JSON.stringify(res)).not.toContain('key=K');
   });
 });
+
+describe('copertine mancanti', () => {
+  const gCover = (id) => ({ status: 200, body: JSON.stringify({ totalItems: 1, items: [{ volumeInfo: { title: 'T', imageLinks: { thumbnail: `http://books.google.com/c?id=${id}` } } }] }) });
+  const none = { status: 200, body: JSON.stringify({ totalItems: 0 }) };
+  function coverDeps(books, answer) {
+    const { deps, calls } = makeDeps({ http: { fetchAll: (reqs) => { calls.fetchAll.push(reqs); return reqs.map(answer); } } });
+    deps.repo.list = () => books;
+    return { deps, calls };
+  }
+  const isbnOf = (i) => String(9788800000000 + i);
+
+  test('fillCovers: 10 libri per giro, Google e Open Library in un solo fetchAll, aggiorna solo i trovati', () => {
+    const books = [
+      ...Array.from({ length: 12 }, (_, i) => ({ id: `b${String(i).padStart(2, '0')}`, isbn: isbnOf(i), cover: '' })),
+      { id: 'c1', isbn: isbnOf(50), cover: 'https://x/y.jpg' },
+      { id: 'n1', isbn: '', cover: '' },
+    ];
+    const { deps, calls } = coverDeps(books, (r) => (r.name === 'google' && /0000000[0-4]$/.test(r.url.match(/isbn:(\d+)/)[1]) ? gCover(r.url.match(/isbn:(\d+)/)[1]) : none));
+    const res = handle(req('fillCovers', {}), deps);
+    expect(calls.fetchAll).toHaveLength(1);
+    expect(calls.fetchAll[0]).toHaveLength(20);
+    expect(calls.update.map((b) => b.id)).toEqual(['b00', 'b01', 'b02', 'b03', 'b04']);
+    expect(calls.update[0]).toEqual({ id: 'b00', cover: 'https://books.google.com/c?id=9788800000000' });
+    expect(res.data).toEqual({ updated: 5, checked: 10, lastId: 'b09', remaining: 2, skippedNoIsbn: 1 });
+  });
+
+  test('fillCovers con after: riprende dal libro successivo', () => {
+    const books = Array.from({ length: 12 }, (_, i) => ({ id: `b${String(i).padStart(2, '0')}`, isbn: isbnOf(i), cover: '' }));
+    const { deps, calls } = coverDeps(books, () => none);
+    const res = handle(req('fillCovers', { after: 'b09' }), deps);
+    expect(calls.fetchAll[0]).toHaveLength(4);
+    expect(res.data).toEqual({ updated: 0, checked: 2, lastId: 'b11', remaining: 0, skippedNoIsbn: 0 });
+  });
+
+  test('fillCovers: Open Library usata se Google non ha la copertina', () => {
+    const books = [{ id: 'a', isbn: isbnOf(1), cover: '' }];
+    const ol = { status: 200, body: JSON.stringify({ [`ISBN:${isbnOf(1)}`]: { title: 'T', cover: { medium: 'https://covers.openlibrary.org/b/id/1-M.jpg' } } }) };
+    const { deps, calls } = coverDeps(books, (r) => (r.name === 'openlibrary' ? ol : none));
+    handle(req('fillCovers', {}), deps);
+    expect(calls.update[0]).toEqual({ id: 'a', cover: 'https://covers.openlibrary.org/b/id/1-M.jpg' });
+  });
+});

@@ -89,3 +89,25 @@ export async function completeDeweyNames(call = defaultCall, onProgress = () => 
   await refreshCatalog(call);
   return { added, remaining: Number.isFinite(remaining) ? remaining : 0 };
 }
+
+/**
+ * Pulsante "Cerca copertine mancanti": 10 libri alla volta, riprendendo dall'ultimo visto,
+ * finché non ne restano. Poi aggiorna il catalogo. @returns {Promise<{updated, checked, skippedNoIsbn}>}
+ */
+export async function completeCovers(call = defaultCall, onProgress = () => {}) {
+  let updated = 0;
+  let checked = 0;
+  let skippedNoIsbn = 0;
+  let after;
+  for (let i = 0; i < 500; i++) {
+    const r = await call('fillCovers', after ? { after } : {});
+    updated += r.updated;
+    checked += r.checked;
+    skippedNoIsbn = r.skippedNoIsbn;
+    onProgress({ updated, checked, remaining: r.remaining });
+    if (!r.remaining || !r.checked) break;
+    after = r.lastId;
+  }
+  await refreshCatalog(call);
+  return { updated, checked, skippedNoIsbn };
+}
