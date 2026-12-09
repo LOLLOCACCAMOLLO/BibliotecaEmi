@@ -1,7 +1,10 @@
 // Shell dell'app: tab Biblioteca / Scansiona / Impostazioni.
 import { getSettings, saveSettings } from './settings.js';
 import { call } from './api.js';
-import { loadCatalog, refreshCatalog, findOwnedLocal, completeDeweyNames, completeCovers } from './catalog-cache.js';
+import {
+  loadCatalog, refreshCatalog, findOwnedLocal, completeDeweyNames, completeCovers, loadSpineColors, saveSpineColor,
+} from './catalog-cache.js';
+import { fillSpineColors, decodeBase64Image } from './spine-colors.js';
 import { renderLibrary } from './library-view.js';
 import { formatDiag } from './diag.js';
 import { renderBookForm } from './book-form.js';
@@ -15,6 +18,8 @@ let onLeave = null;
 let visibility = null;
 /** Ricerca, ordinamento e scorrimento della biblioteca, conservati tra una scheda e l'altra. */
 const libraryState = {};
+/** Libri di cui si è già tentato il colore del dorso in questa sessione. */
+const spineTried = new Set();
 
 function h(tag, attrs = {}, text) {
   const el = document.createElement(tag);
@@ -38,9 +43,23 @@ const tabs = {
   library(el) {
     const back = () => showTab('library');
     const cached = loadCatalog();
-    const lib = renderLibrary(el, { books: cached.books, dewey: cached.dewey, onOpen: (b) => openBook(el, b, back), state: libraryState });
+    const lib = renderLibrary(el, {
+      books: cached.books, dewey: cached.dewey, spineColors: loadSpineColors(), onOpen: (b) => openBook(el, b, back), state: libraryState,
+    });
     let alive = true;
-    refreshCatalog().then((c) => { if (alive) lib.setBooks(c.books, c.dewey); });
+    refreshCatalog().then((c) => {
+      if (!alive) return;
+      lib.setBooks(c.books, c.dewey);
+      // Colori dei dorsi mancanti: in sottofondo, senza bloccare nulla.
+      fillSpineColors({
+        books: c.books,
+        call,
+        decode: decodeBase64Image,
+        tried: spineTried,
+        localColors: loadSpineColors(),
+        onColor: (id, hex) => { saveSpineColor(id, hex); if (alive) lib.setSpineColor(id, hex); },
+      });
+    });
     return () => { alive = false; };
   },
 

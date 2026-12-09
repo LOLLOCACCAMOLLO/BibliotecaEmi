@@ -179,3 +179,14 @@ describe('settori: casi limite', () => {
     expect(el.querySelector('.sector-row .label').textContent).toBe('800 Letteratura (opere generali)');
   });
 });
+
+test('selettore con la terza voce "Libreria" che mostra gli scaffali', () => {
+  document.body.innerHTML = '<div id="c"></div>';
+  const el = document.getElementById('c');
+  renderLibrary(el, { books: [{ id: '1', title: 'A', dewey: '853' }], dewey: {}, onOpen: vi.fn() });
+  const btns = [...el.querySelectorAll('.view-switch button')];
+  expect(btns.map((b) => b.textContent)).toEqual(['Elenco', 'Settori', 'Libreria']);
+  btns[2].click();
+  expect(el.querySelector('.room')).not.toBeNull();
+  expect(el.querySelector('input.search').hidden).toBe(true);
+});

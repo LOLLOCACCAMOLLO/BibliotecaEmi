@@ -1,6 +1,7 @@
 // Vista Biblioteca (layout "A — Elenco"): ricerca, chip di ordinamento, righe.
 import { sortBooks, filterBooks } from '../../shared/sort.js';
 import { sectorTree, UNCLASSIFIED } from '../../shared/dewey.js';
+import { renderShelves } from './shelf-view.js';
 
 const SORTS = [
   ['author', 'Autore'],
@@ -34,6 +35,8 @@ export function renderLibrary(container, opts) {
   let shown = state.shown ?? PAGE;
   let visible = [];
   let dewey = opts.dewey ?? {};
+  const spineColors = { ...(opts.spineColors ?? {}) };
+  let shelfApi = null;
   let view = state.view ?? 'list'; // 'list' | 'sectors'
   let sectorPath = state.sectorPath ?? [];
   const remember = () => Object.assign(state, { sortKey, dir, query, shown, view, sectorPath });
@@ -47,7 +50,8 @@ export function renderLibrary(container, opts) {
   const viewSwitch = h('div', { class: 'view-switch', role: 'tablist' });
   const btnList = h('button', { type: 'button' }, 'Elenco');
   const btnSectors = h('button', { type: 'button' }, 'Settori');
-  viewSwitch.append(btnList, btnSectors);
+  const btnShelves = h('button', { type: 'button' }, 'Libreria');
+  viewSwitch.append(btnList, btnSectors, btnShelves);
   const crumbs = h('div', { class: 'crumbs' });
   const list = h('div', { class: 'list' });
   const sentinel = h('div', { class: 'sentinel' });
@@ -55,6 +59,7 @@ export function renderLibrary(container, opts) {
 
   btnList.addEventListener('click', () => { view = 'list'; render(); });
   btnSectors.addEventListener('click', () => { view = 'sectors'; render(); });
+  btnShelves.addEventListener('click', () => { view = 'shelves'; render(); });
 
   const goTo = (path) => { sectorPath = path; window.scrollTo?.(0, 0); render(); };
 
@@ -143,8 +148,20 @@ export function renderLibrary(container, opts) {
     count.textContent = `· ${books.length} libri`;
     btnList.className = view === 'list' ? 'on' : '';
     btnSectors.className = view === 'sectors' ? 'on' : '';
+    btnShelves.className = view === 'shelves' ? 'on' : '';
     search.hidden = view !== 'list';
     chips.hidden = view !== 'list';
+    shelfApi = null;
+    if (view === 'shelves') {
+      crumbs.hidden = true;
+      shelfApi = renderShelves(list, {
+        books,
+        dewey,
+        colors: spineColors,
+        onOpen: (b) => { state.scrollY = window.scrollY ?? 0; opts.onOpen(b); },
+      });
+      return;
+    }
     if (view === 'sectors') {
       renderSectors();
       return;
@@ -182,6 +199,11 @@ export function renderLibrary(container, opts) {
   }
   return {
     loadMore,
+    /** Colore di un dorso appena calcolato (aggiorna la Libreria senza ridisegnarla). */
+    setSpineColor(id, hex) {
+      spineColors[id] = hex;
+      shelfApi?.setColor(id, hex);
+    },
     setBooks(next, nextDewey) {
       books = next;
       if (nextDewey) dewey = nextDewey;
