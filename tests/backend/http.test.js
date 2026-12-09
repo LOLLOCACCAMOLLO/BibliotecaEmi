@@ -16,3 +16,12 @@ test('se fetchAll lancia (es. DNS di un archivio giù) ricade su fetch singole',
   });
   expect(http.fetchAll([{ url: 'https://down' }, { url: 'https://up' }])).toEqual([{ status: 0, body: '' }, { status: 200, body: 'ok' }]);
 });
+
+test('richiesta binary: restituisce base64 e tipo del contenuto', () => {
+  const blob = { getBytes: () => [1, 2, 3], getContentType: () => 'image/jpeg' };
+  const http = createHttp(
+    { fetchAll: (reqs) => reqs.map(() => ({ getResponseCode: () => 200, getContentText: () => 'x', getBlob: () => blob })) },
+    { base64Encode: (bytes) => `B64(${bytes.join(',')})` },
+  );
+  expect(http.fetchAll([{ url: 'https://img', binary: true }])).toEqual([{ status: 200, body: '', base64: 'B64(1,2,3)', contentType: 'image/jpeg', size: 3 }]);
+});

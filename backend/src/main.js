@@ -21,7 +21,7 @@ function buildDeps(config) {
     // La scheda dei libri è la prima; "Generi" è cercata per nome.
     // "Dewey" (codice → nome) viene creata la prima volta che serve.
     repo: new SheetRepo(ss.getSheets()[0], ss.getSheetByName('Generi'), deps, ss.getSheetByName('Dewey') || ss.insertSheet('Dewey')),
-    http: createHttp(UrlFetchApp),
+    http: createHttp(UrlFetchApp, Utilities),
     drive: createDrive(DriveApp, Utilities, config.driveFolderId),
     ...deps,
   };

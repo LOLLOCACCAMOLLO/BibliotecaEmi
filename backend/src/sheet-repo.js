@@ -30,6 +30,9 @@ function normalizeDeweyCode(v) {
 
 export const UNKNOWN_DEWEY = '?';
 
+/** Colonne facoltative: lette e scritte se ci sono, mai richieste. */
+const OPTIONAL_KEY_BY_HEADER = { 'Colore dorso': 'spineColor' };
+
 const isBlankRow = (row) => !row.some((c) => cellToString(c).trim() !== '');
 
 export class SheetRepo {
@@ -96,7 +99,7 @@ export class SheetRepo {
     const headers = (values[0] ?? []).map((h) => String(h).trim());
     const colByKey = {};
     headers.forEach((h, i) => {
-      const k = KEY_BY_HEADER[h];
+      const k = KEY_BY_HEADER[h] ?? OPTIONAL_KEY_BY_HEADER[h];
       if (k && colByKey[k] === undefined) colByKey[k] = i;
     });
     const missing = FIELDS.filter(([k]) => colByKey[k] === undefined).map(([, h]) => h);
@@ -105,9 +108,27 @@ export class SheetRepo {
   }
 
   _rowToBook(row, colByKey) {
-    const b = emptyBook();
+    const b = { ...emptyBook(), spineColor: '' };
     for (const k of Object.keys(colByKey)) b[k] = cellToString(row[colByKey[k]]);
     return b;
+  }
+
+  /** Colori dei dorsi (id → #rrggbb) nella colonna facoltativa "Colore dorso". @returns {number} quanti scritti */
+  setSpineColors(map) {
+    const { values, colByKey } = this._read();
+    if (colByKey.spineColor === undefined) return 0;
+    let saved = 0;
+    for (const [id, raw] of Object.entries(map ?? {})) {
+      const color = String(raw ?? '').trim().toLowerCase();
+      if (!/^#[0-9a-f]{6}$/.test(color)) continue;
+      const r = this._findRowIndex(values, colByKey, id);
+      if (r < 0) continue;
+      const range = this.sheet.getRange(r + 1, colByKey.spineColor + 1);
+      range.setNumberFormat('@');
+      range.setValues([[color]]);
+      saved += 1;
+    }
+    return saved;
   }
 
   _findRowIndex(values, colByKey, id) {

@@ -350,3 +350,31 @@ describe('copertine mancanti', () => {
     expect(calls.update[0]).toEqual({ id: 'a', cover: 'https://covers.openlibrary.org/b/id/1-M.jpg' });
   });
 });
+
+describe('libreria: immagini e colori', () => {
+  test('coverImages: max 8, una sola fetchAll, null per errori, troppo grandi o non immagini', () => {
+    const books = Array.from({ length: 10 }, (_, i) => ({ id: `b${i}`, cover: `https://img/${i}.jpg` }));
+    const { deps, calls } = makeDeps({
+      http: {
+        fetchAll: (reqs) => { calls.fetchAll.push(reqs); return reqs.map((r, i) => (i === 1 ? { status: 404, body: '' } : i === 2 ? { status: 200, base64: 'X', contentType: 'image/jpeg', size: 400000 } : i === 3 ? { status: 200, base64: 'H', contentType: 'text/html', size: 10 } : { status: 200, base64: `IMG${i}`, contentType: 'image/jpeg', size: 1000 })); },
+      },
+    });
+    deps.repo.list = () => books;
+    const res = handle(req('coverImages', { ids: books.map((b) => b.id) }), deps);
+    expect(calls.fetchAll).toHaveLength(1);
+    expect(calls.fetchAll[0]).toHaveLength(8);
+    expect(calls.fetchAll[0][0]).toEqual({ name: 'cover', url: 'https://img/0.jpg', binary: true });
+    expect(res.data.images.map((x) => x.data)).toEqual(['IMG0', null, null, null, 'IMG4', 'IMG5', 'IMG6', 'IMG7']);
+  });
+  test('coverImages: libri senza copertina o sconosciuti → null senza richieste', () => {
+    const { deps, calls } = makeDeps();
+    deps.repo.list = () => [{ id: 'a', cover: '' }];
+    expect(handle(req('coverImages', { ids: ['a', 'zz'] }), deps).data.images).toEqual([{ id: 'a', data: null }, { id: 'zz', data: null }]);
+    expect(calls.fetchAll).toHaveLength(0);
+  });
+  test('saveSpineColors scrive tramite il repository', () => {
+    const { deps } = makeDeps();
+    deps.repo.setSpineColors = (m) => Object.keys(m).length;
+    expect(handle(req('saveSpineColors', { colors: { a: '#112233' } }), deps).data).toEqual({ saved: 1 });
+  });
+});

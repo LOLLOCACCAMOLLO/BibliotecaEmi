@@ -184,3 +184,23 @@ describe('scheda Dewey: scrittura in blocco e codici senza nome', () => {
     expect([...repo.deweyKnownCodes()].sort()).toEqual(['800', '853.91']);
   });
 });
+
+describe('colonna facoltativa Colore dorso', () => {
+  test('senza colonna: nessun errore, spineColor vuoto, setSpineColors non scrive', () => {
+    const row = HEADERS.map((h) => (h === 'ID' ? 'a' : ''));
+    const sheet = sheetWith(HEADERS, [row]);
+    const repo = new SheetRepo(sheet, genres(), deps);
+    expect(repo.list()[0].spineColor).toBe('');
+    expect(repo.setSpineColors({ a: '#aabbcc' })).toBe(0);
+  });
+  test('con colonna: legge e scrive solo colori validi', () => {
+    const headers = [...HEADERS, 'Colore dorso'];
+    const mk = (id, c) => headers.map((h) => (h === 'ID' ? id : h === 'Colore dorso' ? c : ''));
+    const sheet = sheetWith(headers, [mk('a', '#112233'), mk('b', ''), mk('c', '')]);
+    const repo = new SheetRepo(sheet, genres(), deps);
+    expect(repo.list()[0].spineColor).toBe('#112233');
+    expect(repo.setSpineColors({ b: '#AABBCC', c: 'rosso', zz: '#000000' })).toBe(1);
+    expect(repo.list().find((x) => x.id === 'b').spineColor).toBe('#aabbcc');
+    expect(repo.list().find((x) => x.id === 'c').spineColor).toBe('');
+  });
+});

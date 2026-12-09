@@ -14,6 +14,8 @@ import { deweyLevels } from '../../shared/dewey.js';
 // Pochi codici per chiamata: la risposta deve arrivare ben prima dei 30 s di attesa del telefono.
 const DEWEY_BATCH = 20;
 const COVER_BATCH = 10;
+const IMAGE_BATCH = 8;
+const IMAGE_MAX_BYTES = 300_000;
 
 /** Livelli dei codici mai chiesti finora (i "?" contano come già chiesti). */
 function deweyToAsk(codes, deps) {
@@ -196,6 +198,32 @@ const actions = {
       }
     });
     return { updated, checked: batch.length, lastId: batch[batch.length - 1].id, remaining: pending.length - batch.length, skippedNoIsbn };
+  },
+
+  /**
+   * Copertine in base64 per calcolare il colore dei dorsi sul telefono (le immagini di Google Books
+   * non si possono leggere direttamente dal browser). Massimo 8 per volta, 300 KB l'una.
+   */
+  coverImages(p, deps) {
+    const ids = (Array.isArray(p?.ids) ? p.ids : []).slice(0, IMAGE_BATCH).map(String);
+    const byId = new Map(deps.repo.list().map((b) => [String(b.id), b]));
+    const wanted = ids.map((id) => ({ id, url: String(byId.get(id)?.cover ?? '').trim() }));
+    const toFetch = wanted.filter((w) => /^https?:\/\//.test(w.url));
+    const responses = toFetch.length
+      ? deps.http.fetchAll(toFetch.map((w) => ({ name: 'cover', url: w.url, binary: true })))
+      : [];
+    const dataById = new Map();
+    toFetch.forEach((w, i) => {
+      const r = responses[i];
+      const ok = r && r.status === 200 && r.base64 && /^image\//.test(r.contentType ?? '') && (r.size ?? 0) < IMAGE_MAX_BYTES;
+      dataById.set(w.id, ok ? r.base64 : null);
+    });
+    return { images: wanted.map((w) => ({ id: w.id, data: dataById.get(w.id) ?? null })) };
+  },
+
+  saveSpineColors(p, deps) {
+    const colors = p?.colors && typeof p.colors === 'object' ? p.colors : {};
+    return { saved: typeof deps.repo.setSpineColors === 'function' ? deps.repo.setSpineColors(colors) : 0 };
   },
 
   /** Diagnosi: come rispondono gli archivi al servizio (pulsante "Verifica fonti"). Mai la chiave. */
