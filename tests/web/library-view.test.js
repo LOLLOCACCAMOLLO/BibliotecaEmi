@@ -190,3 +190,24 @@ test('selettore con la terza voce "Libreria" che mostra gli scaffali', () => {
   expect(el.querySelector('.room')).not.toBeNull();
   expect(el.querySelector('input.search').hidden).toBe(true);
 });
+
+describe('libreria: ritorno e aggiornamenti', () => {
+  const lib = [{ id: '1', title: 'A', dewey: '853' }, { id: '2', title: 'B', dewey: '945' }];
+  test('setBooks con gli stessi dati non ridisegna (il libro sfilato resta aperto)', () => {
+    document.body.innerHTML = '<div id="c"></div>';
+    const el = document.getElementById('c');
+    const api = renderLibrary(el, { books: lib, dewey: {}, onOpen: vi.fn(), state: { view: 'shelves' } });
+    el.querySelector('.spine').click();
+    expect(el.querySelector('.pulled').hidden).toBe(false);
+    api.setBooks(lib.map((b) => ({ ...b })), {});
+    expect(el.querySelector('.pulled').hidden).toBe(false);
+  });
+  test('tornando con una posizione salvata, le librerie sono già tutte disegnate', () => {
+    window.IntersectionObserver = class { observe() {} disconnect() {} };
+    document.body.innerHTML = '<div id="c"></div>';
+    const el = document.getElementById('c');
+    renderLibrary(el, { books: lib, dewey: {}, onOpen: vi.fn(), state: { view: 'shelves', scrollY: 900 } });
+    expect(el.querySelectorAll('.spine').length).toBe(2);
+    delete window.IntersectionObserver;
+  });
+});

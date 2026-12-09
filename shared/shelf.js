@@ -13,11 +13,11 @@ function classAndDivision(dewey) {
   return m ? [`${m[1][0]}00`, `${m[1].slice(0, 2)}0`] : null;
 }
 
-/** Spessore del dorso in px: 8 + pagine/25, tra 10 e 30; 16 se le pagine mancano. */
+/** Spessore del dorso in px: 10 + pagine/25, tra 18 (titolo leggibile) e 34; 22 se le pagine mancano. */
 export function spineWidth(pages) {
   const n = parseInt(String(pages ?? ''), 10);
-  if (!Number.isFinite(n) || n <= 0) return 16;
-  return Math.round(Math.min(30, Math.max(10, 8 + n / 25)));
+  if (!Number.isFinite(n) || n <= 0) return 22;
+  return Math.round(Math.min(34, Math.max(18, 10 + n / 25)));
 }
 
 /** Testo scuro su sfondi chiari, chiaro su sfondi scuri. */

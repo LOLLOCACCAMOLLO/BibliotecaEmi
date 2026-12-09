@@ -51,3 +51,32 @@ test('errore di rete: si ferma senza eccezioni', async () => {
   const call = vi.fn(async () => { throw new Error('rete'); });
   await expect(fillSpineColors({ books, call, decode: async () => red, onColor: () => {}, tried: new Set(), localColors: {} })).resolves.toBe(0);
 });
+
+test('un solo calcolo alla volta: una seconda chiamata mentre il primo lavora non riscarica nulla', async () => {
+  const books = Array.from({ length: 10 }, (_, i) => ({ id: `b${i}`, cover: `https://c/${i}` }));
+  let release;
+  const call = vi.fn((action, p) => (action === 'coverImages'
+    ? new Promise((r) => { release = () => r({ images: p.ids.map((id) => ({ id, data: 'B64' })) }); })
+    : Promise.resolve({ saved: 1 })));
+  const opts = { books, call, decode: async () => red, onColor: () => {}, tried: new Set(), localColors: {} };
+  const first = fillSpineColors(opts);
+  const second = await fillSpineColors(opts);
+  expect(second).toBe(0);
+  expect(call.mock.calls.filter(([a]) => a === 'coverImages')).toHaveLength(1);
+  release();
+  await new Promise((r) => setTimeout(r, 0));
+  release();
+  await first;
+});
+
+test('copertine senza colore: segnate con onNoColor e saltate alla prossima apertura', async () => {
+  const books = [{ id: 'a', cover: 'https://c/a' }];
+  const { run, calls } = setup(books, {});
+  const none = [];
+  await run({ onNoColor: (id) => none.push(id) });
+  expect(none).toEqual(['a']);
+  const again = setup(books, {});
+  await again.run({ localColors: { a: 'none' } });
+  expect(again.calls).toHaveLength(0);
+  void calls;
+});

@@ -160,6 +160,8 @@ export function renderLibrary(container, opts) {
         colors: spineColors,
         onOpen: (b) => { state.scrollY = window.scrollY ?? 0; opts.onOpen(b); },
       });
+      // Tornando da una scheda: tutte le librerie già disegnate, così lo scorrimento torna al punto giusto.
+      if (state.scrollY) shelfApi.renderAll();
       return;
     }
     if (view === 'sectors') {
@@ -205,6 +207,10 @@ export function renderLibrary(container, opts) {
       shelfApi?.setColor(id, hex);
     },
     setBooks(next, nextDewey) {
+      // Stessi dati (caso tipico dopo l'aggiornamento in sottofondo): nessun ridisegno, che
+      // chiuderebbe il libro sfilato e riporterebbe in cima.
+      const same = JSON.stringify(next) === JSON.stringify(books) && (!nextDewey || JSON.stringify(nextDewey) === JSON.stringify(dewey));
+      if (same) return;
       books = next;
       if (nextDewey) dewey = nextDewey;
       render();

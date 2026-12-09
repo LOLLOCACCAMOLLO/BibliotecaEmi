@@ -31,7 +31,7 @@ test('dorso: colore della copertina con testo a contrasto, altrimenti neutro; sp
   const a = spine(el, 'Il barone rampante');
   expect(a.style.backgroundColor).toBe(rgb('#1f2b3a'));
   expect(a.style.color).toBe(rgb('#ffffff'));
-  expect(a.style.width).toBe('16px');
+  expect(a.style.width).toBe('18px');
   expect(spine(el, 'Antologia').style.backgroundColor).toBe(rgb('#cfc6b8'));
 });
 

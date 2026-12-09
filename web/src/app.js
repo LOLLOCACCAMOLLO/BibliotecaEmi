@@ -4,7 +4,7 @@ import { call } from './api.js';
 import {
   loadCatalog, refreshCatalog, findOwnedLocal, completeDeweyNames, completeCovers, loadSpineColors, saveSpineColor,
 } from './catalog-cache.js';
-import { fillSpineColors, decodeBase64Image } from './spine-colors.js';
+import { fillSpineColors, decodeBase64Image, NO_COLOR } from './spine-colors.js';
 import { renderLibrary } from './library-view.js';
 import { formatDiag } from './diag.js';
 import { renderBookForm } from './book-form.js';
@@ -58,6 +58,7 @@ const tabs = {
         tried: spineTried,
         localColors: loadSpineColors(),
         onColor: (id, hex) => { saveSpineColor(id, hex); if (alive) lib.setSpineColor(id, hex); },
+        onNoColor: (id) => saveSpineColor(id, NO_COLOR),
       });
     });
     return () => { alive = false; };

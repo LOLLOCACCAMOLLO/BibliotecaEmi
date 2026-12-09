@@ -25,3 +25,11 @@ test('richiesta binary: restituisce base64 e tipo del contenuto', () => {
   );
   expect(http.fetchAll([{ url: 'https://img', binary: true }])).toEqual([{ status: 200, body: '', base64: 'B64(1,2,3)', contentType: 'image/jpeg', size: 3 }]);
 });
+
+test('binary con maxBytes: oltre il limite niente base64 (non si codifica)', () => {
+  const enc = vi.fn(() => 'B64');
+  const blob = { getBytes: () => new Array(10).fill(1), getContentType: () => 'image/jpeg' };
+  const http = createHttp({ fetchAll: (reqs) => reqs.map(() => ({ getResponseCode: () => 200, getContentText: () => '', getBlob: () => blob })) }, { base64Encode: enc });
+  expect(http.fetchAll([{ url: 'u', binary: true, maxBytes: 5 }])[0]).toEqual({ status: 200, body: '', base64: null, contentType: 'image/jpeg', size: 10 });
+  expect(enc).not.toHaveBeenCalled();
+});

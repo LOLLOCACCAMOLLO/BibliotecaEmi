@@ -363,7 +363,7 @@ describe('libreria: immagini e colori', () => {
     const res = handle(req('coverImages', { ids: books.map((b) => b.id) }), deps);
     expect(calls.fetchAll).toHaveLength(1);
     expect(calls.fetchAll[0]).toHaveLength(8);
-    expect(calls.fetchAll[0][0]).toEqual({ name: 'cover', url: 'https://img/0.jpg', binary: true });
+    expect(calls.fetchAll[0][0]).toEqual({ name: 'cover', url: 'https://img/0.jpg', binary: true, maxBytes: 300000 });
     expect(res.data.images.map((x) => x.data)).toEqual(['IMG0', null, null, null, 'IMG4', 'IMG5', 'IMG6', 'IMG7']);
   });
   test('coverImages: libri senza copertina o sconosciuti → null senza richieste', () => {

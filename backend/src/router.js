@@ -210,7 +210,7 @@ const actions = {
     const wanted = ids.map((id) => ({ id, url: String(byId.get(id)?.cover ?? '').trim() }));
     const toFetch = wanted.filter((w) => /^https?:\/\//.test(w.url));
     const responses = toFetch.length
-      ? deps.http.fetchAll(toFetch.map((w) => ({ name: 'cover', url: w.url, binary: true })))
+      ? deps.http.fetchAll(toFetch.map((w) => ({ name: 'cover', url: w.url, binary: true, maxBytes: IMAGE_MAX_BYTES })))
       : [];
     const dataById = new Map();
     toFetch.forEach((w, i) => {

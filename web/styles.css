@@ -127,10 +127,10 @@ h1 .count { font-size: 14px; font-weight: 400; color: var(--muted); }
 .shelf { position: relative; background: linear-gradient(#3c2615, #523320 70%); border-radius: 3px; margin-bottom: 10px; padding-top: 16px; }
 .shelf::after { content: ""; display: block; height: 9px; background: linear-gradient(#8a5a35, #5d3a20); box-shadow: 0 3px 4px rgba(0,0,0,.45); }
 .shelf-label { position: absolute; left: 6px; top: 2px; font-size: 11px; color: #ead8be; opacity: .9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: calc(100% - 12px); }
-.shelf-row { display: flex; align-items: flex-end; gap: 2px; padding: 0 4px; overflow-x: auto; scrollbar-width: none; min-height: 112px; -webkit-overflow-scrolling: touch; }
+.shelf-row { display: flex; align-items: flex-end; gap: 2px; padding: 16px 4px 0; overflow-x: auto; scrollbar-width: none; min-height: 128px; -webkit-overflow-scrolling: touch; }
 .shelf-row::-webkit-scrollbar { display: none; }
 .spine { flex: none; height: 104px; border: 0; border-radius: 2px 2px 0 0; padding: 6px 0; cursor: pointer; box-shadow: inset -2px 0 3px rgba(0,0,0,.28), inset 2px 0 2px rgba(255,255,255,.16); display: flex; align-items: center; justify-content: center; overflow: hidden; transition: transform .2s ease; }
-.spine span { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 10px; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 92px; }
+.spine span { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 13px; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 92px; }
 .spine:nth-child(3n) { height: 96px; }
 .spine:nth-child(5n) { height: 100px; }
 .spine.out { transform: translateY(-12px); outline: 2px solid #fff; }

@@ -30,12 +30,13 @@ test('colore dal foglio o dalla mappa locale, altrimenti neutro; valori sporchi 
   expect(colors).toEqual({ p: '#aa0000', q: NEUTRAL, r: '#00ff00' });
 });
 
-test('spessore del dorso dalle pagine', () => {
-  expect(spineWidth('')).toBe(16);
-  expect(spineWidth('0')).toBe(16);
-  expect(spineWidth('100')).toBe(12);
-  expect(spineWidth('1000')).toBe(30);
-  expect(spineWidth('20')).toBe(10);
+test('spessore del dorso dalle pagine: mai sotto 18 px (titolo leggibile), max 34', () => {
+  expect(spineWidth('')).toBe(22);
+  expect(spineWidth('0')).toBe(22);
+  expect(spineWidth('100')).toBe(18);
+  expect(spineWidth('400')).toBe(26);
+  expect(spineWidth('1000')).toBe(34);
+  expect(spineWidth('20')).toBe(18);
 });
 
 test('testo leggibile: scuro su chiaro, chiaro su scuro', () => {
