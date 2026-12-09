@@ -5,6 +5,9 @@ const LANGUAGES = { it: 'Italiano', en: 'Inglese', fr: 'Francese', de: 'Tedesco'
 const SBN_LANGUAGES = { italiano: 'Italiano', inglese: 'Inglese', francese: 'Francese', tedesco: 'Tedesco', spagnolo: 'Spagnolo' };
 
 const enc = encodeURIComponent;
+// Dai server di Apps Script Google non ricava il paese e risponde 403
+// "Cannot determine user location for geographically restricted operation": lo si indica.
+const COUNTRY = '&country=IT';
 const str = (v) => (v === null || v === undefined ? '' : String(v).trim());
 const yearOf = (s) => (str(s).match(/\d{4}/g) ?? []).pop() ?? '';
 const nameOf = (v) => (v && typeof v === 'object' ? str(v.name) : str(v));
@@ -21,7 +24,7 @@ function compact(obj) {
 export function buildIsbnRequests(isbn, cfg) {
   const key = cfg?.googleBooksKey ? `&key=${enc(cfg.googleBooksKey)}` : '';
   return [
-    { name: 'google', url: `https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}${key}` },
+    { name: 'google', url: `https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}${COUNTRY}${key}` },
     { name: 'openlibrary', url: `https://openlibrary.org/api/books?bibkeys=ISBN:${isbn}&format=json&jscmd=data` },
     { name: 'sbn', url: `https://opac.sbn.it/opacmobilegw/search.json?isbn=${isbn}` },
   ];
@@ -35,7 +38,7 @@ export function buildTitleRequests(q, cfg) {
   const gq = [`intitle:"${title}"`, author && `inauthor:"${author}"`].filter(Boolean).map(enc).join('+');
   const olAuthor = author ? `&author=${enc(author)}` : '';
   return [
-    { name: 'google', url: `https://www.googleapis.com/books/v1/volumes?q=${gq}&maxResults=1${key}` },
+    { name: 'google', url: `https://www.googleapis.com/books/v1/volumes?q=${gq}&maxResults=1${COUNTRY}${key}` },
     { name: 'openlibrary', url: `https://openlibrary.org/search.json?title=${enc(title)}${olAuthor}&limit=1` },
     { name: 'sbn', url: `https://opac.sbn.it/opacmobilegw/search.json?any=${enc([title, author].filter(Boolean).join(' '))}&rows=1` },
   ];

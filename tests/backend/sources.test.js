@@ -7,9 +7,14 @@ const cfg = { googleBooksKey: 'KEY' };
 test('buildIsbnRequests: 3 richieste nominate, chiave Google inclusa', () => {
   const reqs = buildIsbnRequests('9788845292613', cfg);
   expect(reqs.map((r) => r.name)).toEqual(['google', 'openlibrary', 'sbn']);
-  expect(reqs[0].url).toBe('https://www.googleapis.com/books/v1/volumes?q=isbn:9788845292613&key=KEY');
+  expect(reqs[0].url).toBe('https://www.googleapis.com/books/v1/volumes?q=isbn:9788845292613&country=IT&key=KEY');
   expect(reqs[1].url).toBe('https://openlibrary.org/api/books?bibkeys=ISBN:9788845292613&format=json&jscmd=data');
   expect(reqs[2].url).toBe('https://opac.sbn.it/opacmobilegw/search.json?isbn=9788845292613');
+});
+
+test('Google Books: sempre country=IT (dai server di Apps Script il paese non si ricava: errore 403)', () => {
+  expect(buildIsbnRequests('9788845292613', {})[0].url).toContain('&country=IT');
+  expect(buildTitleRequests({ title: 'X' }, {})[0].url).toContain('&country=IT');
 });
 
 test('buildIsbnRequests senza chiave Google non mette &key=', () =>
