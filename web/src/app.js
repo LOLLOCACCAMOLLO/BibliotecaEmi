@@ -150,8 +150,7 @@ const tabs = {
       diagOut.hidden = false;
       diagOut.textContent = 'Verifico…';
       try {
-        diagOut.textContent = formatDiag(await call('diag', {})).join('
-');
+        diagOut.textContent = formatDiag(await call('diag', {})).join('\n');
       } catch (err) {
         diagOut.textContent = `Non riuscito: ${err.message}`;
       } finally {
