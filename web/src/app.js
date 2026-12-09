@@ -3,6 +3,7 @@ import { getSettings, saveSettings } from './settings.js';
 import { call } from './api.js';
 import { loadCatalog, refreshCatalog, findOwnedLocal, completeDeweyNames } from './catalog-cache.js';
 import { renderLibrary } from './library-view.js';
+import { formatDiag } from './diag.js';
 import { renderBookForm } from './book-form.js';
 import { createScanFlow } from './scan-flow.js';
 import { mountScanView } from './scan-view.js';
@@ -136,7 +137,27 @@ const tabs = {
         <button class="btn secondary" type="button" id="fillDewey">Completa nomi Dewey</button>
         <p class="muted" id="fillDeweyOut" hidden></p>
       </div>
+      <div class="notice">
+        <p><b>Verifica fonti</b><br><span class="muted">Controlla che Google Books, Open Library e SBN rispondano al servizio.</span></p>
+        <button class="btn secondary" type="button" id="diag">Verifica fonti</button>
+        <pre class="diag-out" id="diagOut" hidden></pre>
+      </div>
       <p class="muted" id="version"></p>`;
+    const diagBtn = el.querySelector('#diag');
+    const diagOut = el.querySelector('#diagOut');
+    diagBtn.addEventListener('click', async () => {
+      diagBtn.disabled = true;
+      diagOut.hidden = false;
+      diagOut.textContent = 'Verifico…';
+      try {
+        diagOut.textContent = formatDiag(await call('diag', {})).join('
+');
+      } catch (err) {
+        diagOut.textContent = `Non riuscito: ${err.message}`;
+      } finally {
+        diagBtn.disabled = false;
+      }
+    });
     const fillBtn = el.querySelector('#fillDewey');
     const fillOut = el.querySelector('#fillDeweyOut');
     fillBtn.addEventListener('click', async () => {

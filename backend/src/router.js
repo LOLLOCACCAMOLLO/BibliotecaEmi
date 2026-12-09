@@ -166,6 +166,25 @@ const actions = {
     return fillDeweyNames(codes.filter(Boolean), deps);
   },
 
+  /** Diagnosi: come rispondono gli archivi al servizio (pulsante "Verifica fonti"). Mai la chiave. */
+  diag(_p, deps) {
+    const isbn = '9788877074508';
+    const reqs = buildIsbnRequests(isbn, deps.config);
+    const responses = deps.http.fetchAll(reqs);
+    const hide = (t) => String(t ?? '').replace(/key=[^s&"]+/g, 'key=…').slice(0, 200);
+    const sources = reqs.map((r, i) => {
+      const res = responses[i] ?? { status: 0, body: '' };
+      let message = '';
+      if (!res.status) message = 'nessuna risposta';
+      else if (res.status !== 200) {
+        const body = parseBody(res);
+        message = hide(body?.error?.message ?? res.body);
+      }
+      return { name: r.name, status: res.status, found: Boolean(parseSource(r.name, res, isbn)), message };
+    });
+    return { googleKey: Boolean(deps.config.googleBooksKey), sources };
+  },
+
   remove(p, deps) {
     if (!p?.id) fail('BAD_REQUEST', 'ID mancante');
     deps.repo.remove(String(p.id));

@@ -118,3 +118,4 @@ h1 .count { font-size: 14px; font-weight: 400; color: var(--muted); }
 .sector-row .label { flex: 1; }
 .sector-row .n { color: var(--muted); font-size: 14px; }
 .sector-row .go { color: var(--muted); }
+.diag-out { white-space: pre-wrap; font: 13px/1.45 ui-monospace, monospace; background: #f3efe8; border-radius: 8px; padding: 10px; margin-top: 10px; }

@@ -287,3 +287,24 @@ describe('Dewey nel servizio', () => {
     expect(res.data.book.plot).toBe('P');
   });
 });
+
+describe('diagnosi fonti', () => {
+  test('diag: stato di ogni archivio per un ISBN di prova, senza mai esporre la chiave', () => {
+    const { deps } = makeDeps({
+      http: {
+        fetchAll: (reqs) => reqs.map((r) => (r.name === 'google'
+          ? { status: 403, body: JSON.stringify({ error: { code: 403, message: 'Requests from this client are blocked. key=K' } }) }
+          : r.name === 'openlibrary' ? { status: 200, body: '{}' } : { status: 0, body: '' })),
+      },
+    });
+    const res = handle(req('diag', {}), deps);
+    expect(res.ok).toBe(true);
+    expect(res.data.googleKey).toBe(true);
+    expect(res.data.sources).toEqual([
+      { name: 'google', status: 403, found: false, message: 'Requests from this client are blocked. key=…' },
+      { name: 'openlibrary', status: 200, found: false, message: '' },
+      { name: 'sbn', status: 0, found: false, message: 'nessuna risposta' },
+    ]);
+    expect(JSON.stringify(res)).not.toContain('key=K');
+  });
+});
