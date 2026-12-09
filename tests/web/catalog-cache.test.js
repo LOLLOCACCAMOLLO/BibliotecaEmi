@@ -95,3 +95,13 @@ test('completeCovers prosegue con after finché remaining è 0, poi aggiorna il 
   expect(res).toEqual({ updated: 5, checked: 13, skippedNoIsbn: 2 });
   expect(progress.at(-1)).toEqual({ updated: 5, checked: 13, remaining: 0 });
 });
+
+test('colori dei dorsi sul telefono: si salvano e si rileggono, separati dal catalogo', async () => {
+  const { loadSpineColors, saveSpineColor } = await import('../../web/src/catalog-cache.js');
+  expect(loadSpineColors()).toEqual({});
+  saveSpineColor('a', '#112233');
+  saveSpineColor('b', '#445566');
+  expect(loadSpineColors()).toEqual({ a: '#112233', b: '#445566' });
+  await refreshCatalog(async () => ({ books: [], genres: [] }));
+  expect(loadSpineColors()).toEqual({ a: '#112233', b: '#445566' });
+});

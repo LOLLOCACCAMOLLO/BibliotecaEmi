@@ -111,3 +111,21 @@ export async function completeCovers(call = defaultCall, onProgress = () => {}) 
   await refreshCatalog(call);
   return { updated, checked, skippedNoIsbn };
 }
+
+const COLORS_KEY = 'appLibri.spineColors';
+
+/** Colori dei dorsi calcolati su questo telefono (id → #rrggbb). */
+export function loadSpineColors() {
+  try {
+    const c = JSON.parse(localStorage.getItem(COLORS_KEY) || '{}');
+    return c && typeof c === 'object' ? c : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveSpineColor(id, hex) {
+  try {
+    localStorage.setItem(COLORS_KEY, JSON.stringify({ ...loadSpineColors(), [id]: hex }));
+  } catch { /* archiviazione piena: il colore vale solo per questa sessione */ }
+}
