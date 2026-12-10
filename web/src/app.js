@@ -2,7 +2,7 @@
 import { getSettings, saveSettings } from './settings.js';
 import { call } from './api.js';
 import {
-  loadCatalog, refreshCatalog, findOwnedLocal, completeDeweyNames, completeCovers, loadSpineColors, saveSpineColor,
+  initCatalog, loadCatalog, refreshCatalog, findOwnedLocal, completeDeweyNames, completeCovers, loadSpineColors, saveSpineColor,
   completeFromSbn, applyDewey,
 } from './catalog-cache.js';
 import { fillSpineColors, decodeBase64Image, NO_COLOR } from './spine-colors.js';
@@ -284,7 +284,11 @@ export function showTab(name) {
 function start() {
   document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
   const { backendUrl, secret } = getSettings();
-  showTab(backendUrl && secret ? 'library' : 'settings');
+  const first = () => showTab(backendUrl && secret ? 'library' : 'settings');
+  // La copia del catalogo (IndexedDB) si carica prima di mostrare la biblioteca.
+  const loading = initCatalog();
+  if (loading) loading.finally(first);
+  else first();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
   // Uscendo dall'app (Home, blocco schermo) la fotocamera si spegne; al ritorno si riaccende.
   document.addEventListener('visibilitychange', () => {

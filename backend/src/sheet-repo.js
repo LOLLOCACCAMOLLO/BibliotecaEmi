@@ -41,11 +41,49 @@ export class SheetRepo {
    * @param {object} genresSheet scheda "Generi"
    * @param {{newId: () => string, today: () => string}} deps
    */
-  constructor(booksSheet, genresSheet, deps, deweySheet = null) {
+  constructor(booksSheet, genresSheet, deps, deweySheet = null, checksSheet = null) {
     this.sheet = booksSheet;
     this.genresSheet = genresSheet;
     this.deps = deps;
     this.deweySheet = deweySheet;
+    this.checksSheet = checksSheet;
+  }
+
+  /**
+   * Scheda "Controlli" (ID | SBN | AI, con la data): libri già cercati su SBN o già chiesti all'AI
+   * dal pulsante "Completa dati da SBN", che così non li ripete. Cancellarla = ricontrollare tutto.
+   * @returns {Map<string, {sbn: boolean, ai: boolean}>}
+   */
+  checks() {
+    const out = new Map();
+    if (!this.checksSheet) return out;
+    const rows = this.checksSheet.getDataRange().getValues();
+    for (let r = 1; r < rows.length; r++) {
+      const id = cellToString(rows[r][0]).trim();
+      if (id && !out.has(id)) out.set(id, { sbn: Boolean(cellToString(rows[r][1]).trim()), ai: Boolean(cellToString(rows[r][2]).trim()) });
+    }
+    return out;
+  }
+
+  /** Segna i controlli fatti oggi; tutta la scheda in UNA scrittura. */
+  markChecks({ sbn = [], ai = [] } = {}) {
+    if (!this.checksSheet || (!sbn.length && !ai.length)) return;
+    const today = this.deps.today();
+    const rows = this.checksSheet.getDataRange().getValues().map((r) => [0, 1, 2].map((i) => cellToString(r[i])));
+    if (!rows.length || rows[0][0] !== 'ID') rows.unshift(['ID', 'SBN', 'AI']);
+    const index = new Map(rows.map((r, i) => [r[0], i]));
+    const mark = (ids, col) => {
+      for (const raw of ids) {
+        const id = String(raw);
+        if (!index.has(id)) { index.set(id, rows.length); rows.push([id, '', '']); }
+        rows[index.get(id)][col] = today;
+      }
+    };
+    mark(sbn, 1);
+    mark(ai, 2);
+    const range = this.checksSheet.getRange(1, 1, rows.length, 3);
+    range.setNumberFormat('@');
+    range.setValues(rows);
   }
 
   /** Righe della scheda "Dewey": codice → nome ("?" = già chiesto all'AI, nome sconosciuto). */
@@ -198,6 +236,31 @@ export class SheetRepo {
     const saved = { ...current, ...stringify(book), id: current.id, addedAt: current.addedAt || this.deps.today() };
     this._writeKnown(r + 1, colByKey, saved);
     return saved;
+  }
+
+  /**
+   * Modifiche parziali a più libri con UNA sola lettura del foglio (con migliaia di righe ogni
+   * lettura costa secondi). Scrive solo le colonne indicate; ID sconosciuti saltati. @returns {number} righe scritte
+   */
+  updateMany(patches) {
+    const list = (Array.isArray(patches) ? patches : []).filter((p) => p && p.id !== undefined);
+    if (!list.length) return 0;
+    const { values, colByKey } = this._read();
+    const rowById = new Map();
+    for (let r = 1; r < values.length; r++) {
+      const id = cellToString(values[r][colByKey.id]);
+      if (id && !rowById.has(id)) rowById.set(id, r);
+    }
+    let written = 0;
+    for (const patch of list) {
+      const r = rowById.get(String(patch.id));
+      if (r === undefined) continue;
+      const fields = stringify(patch);
+      const keys = Object.keys(fields).filter((k) => k !== 'id' && colByKey[k] !== undefined);
+      this._writeKnown(r + 1, colByKey, fields, keys);
+      written += 1;
+    }
+    return written;
   }
 
   remove(id) {

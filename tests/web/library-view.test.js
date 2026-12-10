@@ -211,3 +211,19 @@ describe('libreria: ritorno e aggiornamenti', () => {
     delete window.IntersectionObserver;
   });
 });
+
+test('settore con 250 libri: 100 alla volta, loadMore ne aggiunge 100; il numero mostrato resta tornando dalla scheda', () => {
+  const many = Array.from({ length: 250 }, (_, i) => ({ id: String(i), title: `Libro ${i}`, author: `Autore ${i}`, dewey: '853.914' }));
+  const el = document.createElement('div');
+  document.body.innerHTML = '';
+  document.body.append(el);
+  const state = { view: 'sectors', sectorPath: ['800', '850', '853'] };
+  const api = renderLibrary(el, { books: many, dewey: {}, onOpen: vi.fn(), state });
+  expect(el.querySelectorAll('.book-row')).toHaveLength(100);
+  api.loadMore();
+  expect(el.querySelectorAll('.book-row')).toHaveLength(200);
+  api.loadMore();
+  expect(el.querySelectorAll('.book-row')).toHaveLength(250);
+  renderLibrary(el, { books: many, dewey: {}, onOpen: vi.fn(), state });
+  expect(el.querySelectorAll('.book-row')).toHaveLength(250);
+});

@@ -5,6 +5,7 @@ import { readConfig } from './config.js';
 import { SheetRepo } from './sheet-repo.js';
 import { createHttp } from './http.js';
 import { createDrive } from './drive.js';
+import { createCatalogVersion } from './version.js';
 
 function json(res) {
   return ContentService.createTextOutput(JSON.stringify(res)).setMimeType(ContentService.MimeType.JSON);
@@ -16,11 +17,23 @@ function buildDeps(config) {
     newId: () => Utilities.getUuid(),
     today: () => Utilities.formatDate(new Date(), 'Europe/Rome', 'yyyy-MM-dd'),
   };
+  // Versione del catalogo: contatore delle scritture del servizio + correzioni a mano nel foglio.
+  const version = createCatalogVersion(
+    PropertiesService.getScriptProperties(),
+    () => DriveApp.getFileById(config.sheetId).getLastUpdated().getTime(),
+  );
   return {
     config,
+    catalogVersion: () => version.current(),
+    bumpVersion: () => version.bump(),
     // La scheda dei libri è la prima; "Generi" è cercata per nome.
     // "Dewey" (codice → nome) viene creata la prima volta che serve.
-    repo: new SheetRepo(ss.getSheets()[0], ss.getSheetByName('Generi'), deps, ss.getSheetByName('Dewey') || ss.insertSheet('Dewey')),
+    // "Controlli" (libri già cercati su SBN / chiesti all'AI dal pulsante di completamento) idem.
+    repo: new SheetRepo(
+      ss.getSheets()[0], ss.getSheetByName('Generi'), deps,
+      ss.getSheetByName('Dewey') || ss.insertSheet('Dewey'),
+      ss.getSheetByName('Controlli') || ss.insertSheet('Controlli'),
+    ),
     http: createHttp(UrlFetchApp, Utilities),
     drive: createDrive(DriveApp, Utilities, config.driveFolderId),
     ...deps,

@@ -6,7 +6,7 @@ const books = [{ id: '1', title: 'Il Gattopardo', author: 'Giuseppe Tomasi di La
 
 beforeEach(() => localStorage.clear());
 
-test('catalogo vuoto all\'inizio', () => expect(loadCatalog()).toEqual({ books: [], genres: [], dewey: {}, updatedAt: null }));
+test('catalogo vuoto all\'inizio', () => expect(loadCatalog()).toEqual({ books: [], genres: [], dewey: {}, updatedAt: null, version: null }));
 
 test('refreshCatalog salva libri e generi', async () => {
   const call = vi.fn(async () => ({ books, genres: ['Romanzo'] }));
@@ -137,4 +137,44 @@ test('applyDewey: sostituisce, chiede i nomi dei nuovi codici, aggiorna il catal
     ['fillDewey', { codes: ['158.12'] }],
     ['catalog', {}],
   ]);
+});
+
+describe('catalogo scaricato solo se il foglio è cambiato', () => {
+  test('la seconda volta manda la versione; "invariato" → tiene la copia locale senza riscaricare', async () => {
+    await refreshCatalog(async () => ({ books, genres: ['Romanzo'], dewey: {}, version: 'v1' }));
+    const call = vi.fn(async () => ({ unchanged: true, version: 'v1' }));
+    const c = await refreshCatalog(call);
+    expect(call).toHaveBeenCalledWith('catalog', { since: 'v1' });
+    expect(c.books).toEqual(books);
+    expect(loadCatalog().genres).toEqual(['Romanzo']);
+  });
+
+  test('versione diversa → catalogo nuovo e nuova versione', async () => {
+    await refreshCatalog(async () => ({ books, genres: [], version: 'v1' }));
+    await refreshCatalog(async () => ({ books: [], genres: [], version: 'v2' }));
+    expect(loadCatalog()).toMatchObject({ books: [], version: 'v2' });
+  });
+
+  test('copia locale vuota → non manda la versione (scarica tutto)', async () => {
+    await refreshCatalog(async () => ({ books: [], genres: [], version: 'v1' }));
+    const call = vi.fn(async () => ({ books, genres: [], version: 'v1' }));
+    await refreshCatalog(call);
+    expect(call).toHaveBeenCalledWith('catalog', {});
+  });
+});
+
+describe('versione dopo salvataggio ed eliminazione', () => {
+  test('copia aggiornata (versione = "prima") → adotta la nuova versione: niente download completo', async () => {
+    await refreshCatalog(async () => ({ books, genres: [], version: 'v1' }));
+    upsertLocal({ id: '2', title: 'Nuovo' }, { versionBefore: 'v1', version: 'v2' });
+    expect(loadCatalog().version).toBe('v2');
+    removeLocal('2', { versionBefore: 'v2', version: 'v3' });
+    expect(loadCatalog().version).toBe('v3');
+  });
+
+  test('nel frattempo qualcun altro ha cambiato il foglio → la versione resta vecchia (si riscaricherà tutto)', async () => {
+    await refreshCatalog(async () => ({ books, genres: [], version: 'v1' }));
+    upsertLocal({ id: '2', title: 'Nuovo' }, { versionBefore: 'v5', version: 'v6' });
+    expect(loadCatalog().version).toBe('v1');
+  });
 });

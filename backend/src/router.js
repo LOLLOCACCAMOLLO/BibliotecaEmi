@@ -57,6 +57,25 @@ function fillDeweyNames(codes, deps) {
   }
 }
 
+/**
+ * Azioni che hanno cambiato il foglio (secondo la loro risposta): dopo, la versione del catalogo cambia.
+ * "enrich" no: i nomi Dewey che aggiunge arrivano già al telefono nella risposta.
+ */
+const WROTE = {
+  save: () => true,
+  remove: () => true,
+  fillDewey: (d) => d.added > 0,
+  fillCovers: (d) => d.updated > 0,
+  fillFromSbn: (d) => d.updated > 0,
+  setDewey: (d) => d.updated > 0,
+  // saveSpineColors no: i colori li ha già il telefono che li ha calcolati; gli altri li ricevono col
+  // prossimo aggiornamento (altrimenti il calcolo in sottofondo farebbe riscaricare tutto di continuo).
+};
+/** Dopo queste il telefono aggiorna da sé la sua copia: gli si dà la versione prima e dopo. */
+const LOCAL_UPDATES = new Set(['save', 'remove']);
+
+const safeVersion = (deps) => { try { return deps.catalogVersion?.() ?? null; } catch { return null; } };
+
 class ApiFailure extends Error {
   constructor(code, message) {
     super(message);
@@ -102,10 +121,10 @@ function sbnChanges(b, sbn) {
  * Secondo tentativo con l'AI per i libri ancora senza Dewey o genere (tutti in UN giro).
  * Riempie solo i vuoti e li aggiunge ai "Campi suggeriti". Mai bloccante. @returns {number} libri completati
  */
-function classifyMissing(planned, deps) {
+function classifyMissing(planned, deps, checks, askedAi) {
   if (!deps.config.apiKey) return 0;
   const value = ({ b, changes }, k) => String(changes[k] ?? b[k] ?? '').trim();
-  const todo = planned.filter((p) => String(p.b.title ?? '').trim() && (!value(p, 'dewey') || !value(p, 'genre')));
+  const todo = planned.filter((p) => !checks.get(String(p.b.id))?.ai && String(p.b.title ?? '').trim() && (!value(p, 'dewey') || !value(p, 'genre')));
   if (!todo.length) return 0;
   const genres = deps.repo.genres?.() ?? [];
   let responses;
@@ -118,6 +137,7 @@ function classifyMissing(planned, deps) {
   todo.forEach((p, i) => {
     let c;
     try { c = parseClassifyResponse(responses[i].status, parseBody(responses[i]), genres); } catch { return; }
+    askedAi.push(String(p.b.id)); // ha risposto (anche "non so"): non si richiede più
     const added = [];
     for (const k of ['genre', 'dewey']) {
       if (!value(p, k) && c[k]) { p.changes[k] = c[k]; added.push(HEADER_BY_KEY[k]); }
@@ -128,6 +148,30 @@ function classifyMissing(planned, deps) {
     filled += 1;
   });
   return filled;
+}
+
+const FILLABLE = ['pages', 'series', 'translator', 'dewey'];
+
+/** Il libro ha qualcosa da cercare su SBN? (ISBN, mai cercato, un campo vuoto o una Dewey stimata dall'AI) */
+function needsSbn(b, chk) {
+  if (chk?.sbn || digitsOf(b.isbn).length < 10) return false;
+  const empty = FILLABLE.some((k) => !(k === 'pages' ? pagesOf(b.pages) : String(b[k] ?? '').trim()));
+  return empty || suggestedList(b).includes(DEWEY_HEADER);
+}
+
+/** Il libro va toccato? Ripuliture (gratis), SBN o AI mai provati. */
+function needsWork(b, chk, hasAi) {
+  if (Object.keys(sbnChanges(b, null).changes).length) return true;
+  if (needsSbn(b, chk)) return true;
+  return hasAi && !chk?.ai && Boolean(String(b.title ?? '').trim()) && (!String(b.dewey ?? '').trim() || !String(b.genre ?? '').trim());
+}
+
+/** Più modifiche in una sola scrittura (una lettura del foglio) se il repository lo permette. */
+function writeMany(deps, patches) {
+  if (!patches.length) return 0;
+  if (typeof deps.repo.updateMany === 'function') return deps.repo.updateMany(patches);
+  for (const p of patches) deps.repo.update(p);
+  return patches.length;
 }
 
 /** Codice del record SBN in una risposta, o null. */
@@ -159,8 +203,11 @@ function lookup(reqs, deps, isbn, byIsbn) {
 }
 
 const actions = {
-  catalog(_p, deps) {
-    return { books: deps.repo.list(), genres: deps.repo.genres(), dewey: deps.repo.deweyNames?.() ?? {} };
+  /** Con "since" uguale alla versione attuale non si rilegge il foglio: il telefono tiene la sua copia. */
+  catalog(p, deps) {
+    const version = safeVersion(deps); // null (es. Drive in errore) → si manda tutto
+    if (version && p?.since === version) return { unchanged: true, version };
+    return { books: deps.repo.list(), genres: deps.repo.genres(), dewey: deps.repo.deweyNames?.() ?? {}, version };
   },
 
   lookupIsbn(p, deps) {
@@ -275,18 +322,17 @@ const actions = {
     const perBook = batch.map((b) => buildIsbnRequests(digits(b.isbn), deps.config).filter((r) => r.name !== 'sbn'));
     const responses = deps.http.fetchAll(perBook.flat());
     let k = 0;
-    let updated = 0;
+    const patches = [];
     batch.forEach((b, i) => {
       let cover = '';
       for (const r of perBook[i]) {
         const data = parseSource(r.name, responses[k++], digits(b.isbn));
         if (!cover && data?.cover) cover = data.cover;
       }
-      if (cover) {
-        deps.repo.update({ id: b.id, cover });
-        updated += 1;
-      }
+      if (cover) patches.push({ id: b.id, cover });
     });
+    writeMany(deps, patches);
+    const updated = patches.length;
     return { updated, checked: batch.length, lastId: batch[batch.length - 1].id, remaining: pending.length - batch.length, skippedNoIsbn };
   },
 
@@ -296,12 +342,19 @@ const actions = {
    */
   fillFromSbn(p, deps) {
     const after = typeof p?.after === 'string' ? p.after : '';
-    const pending = deps.repo.list().filter((b) => String(b.id) > after).sort((x, y) => String(x.id).localeCompare(String(y.id)));
+    const checks = deps.repo.checks?.() ?? new Map();
+    const hasAi = Boolean(deps.config.apiKey);
+    // Solo i libri con qualcosa da fare: con migliaia di libri completi non si fa nessun giro.
+    const pending = deps.repo.list()
+      .filter((b) => String(b.id) > after && needsWork(b, checks.get(String(b.id)), hasAi))
+      .sort((x, y) => String(x.id).localeCompare(String(y.id)));
     const batch = pending.slice(0, SBN_BATCH);
     if (!batch.length) return { updated: 0, checked: 0, lastId: after, remaining: 0, proposals: [], aiFilled: 0 };
-    const withIsbn = batch.filter((b) => digitsOf(b.isbn).length >= 10);
+    const withIsbn = batch.filter((b) => needsSbn(b, checks.get(String(b.id))));
     const briefReqs = withIsbn.map((b) => buildIsbnRequests(digitsOf(b.isbn), deps.config).find((r) => r.name === 'sbn'));
     const briefs = briefReqs.length ? deps.http.fetchAll(briefReqs) : [];
+    // Segnato come cercato solo se SBN ha risposto (trovato o no); se era irraggiungibile si riproverà.
+    const askedSbn = withIsbn.filter((_, i) => briefs[i]?.status === 200).map((b) => String(b.id));
     const found = withIsbn.map((b, i) => ({ id: String(b.id), bid: bidOf(briefs[i]) })).filter((x) => x.bid);
     const fulls = found.length ? deps.http.fetchAll(found.map((x) => buildSbnFullRequest(x.bid))) : [];
     const sbnById = new Map(found.map((x, i) => [x.id, parseSource('sbnfull', fulls[i])]));
@@ -311,14 +364,12 @@ const actions = {
       if (proposal) proposals.push(proposal);
       return { b, changes };
     });
-    const aiFilled = classifyMissing(planned, deps);
-    let updated = 0;
-    for (const { b, changes } of planned) {
-      if (Object.keys(changes).length) {
-        deps.repo.update({ id: b.id, ...changes });
-        updated += 1;
-      }
-    }
+    const askedAi = [];
+    const aiFilled = classifyMissing(planned, deps, checks, askedAi);
+    const patches = planned.filter(({ changes }) => Object.keys(changes).length).map(({ b, changes }) => ({ id: b.id, ...changes }));
+    writeMany(deps, patches);
+    const updated = patches.length;
+    if (askedSbn.length || askedAi.length) deps.repo.markChecks?.({ sbn: askedSbn, ai: askedAi });
     return { updated, checked: batch.length, lastId: batch[batch.length - 1].id, remaining: pending.length - batch.length, proposals, aiFilled };
   },
 
@@ -326,16 +377,16 @@ const actions = {
   setDewey(p, deps) {
     const changes = Array.isArray(p?.changes) ? p.changes : [];
     const byId = new Map(deps.repo.list().map((b) => [String(b.id), b]));
-    let updated = 0;
+    const patches = [];
     for (const c of changes) {
       const b = byId.get(String(c?.id));
       const dewey = cleanDewey(c?.dewey);
       if (!b || !dewey) continue;
       const suggested = suggestedList(b).filter((h) => h !== DEWEY_HEADER).join(', ');
-      deps.repo.update({ id: b.id, dewey, suggested });
-      updated += 1;
+      patches.push({ id: b.id, dewey, suggested });
     }
-    return { updated };
+    writeMany(deps, patches);
+    return { updated: patches.length };
   },
 
   /**
@@ -400,7 +451,14 @@ export function handle(request, deps) {
     if (!secret || request?.secret !== secret) fail('UNAUTHORIZED', 'Codice segreto non valido');
     const action = actions[request.action];
     if (!action || !Object.prototype.hasOwnProperty.call(actions, request.action)) fail('BAD_REQUEST', 'Azione sconosciuta');
-    return { ok: true, data: action(request.payload ?? {}, deps) };
+    const versionBefore = LOCAL_UPDATES.has(request.action) ? safeVersion(deps) : null;
+    const data = action(request.payload ?? {}, deps);
+    if (WROTE[request.action]?.(data)) {
+      try { deps.bumpVersion?.(); } catch { /* al peggio il telefono riscarica tutto */ }
+      const version = LOCAL_UPDATES.has(request.action) && versionBefore ? safeVersion(deps) : null;
+      if (version) Object.assign(data, { versionBefore, version });
+    }
+    return { ok: true, data };
   } catch (e) {
     if (e instanceof ApiFailure) return { ok: false, error: { code: e.code, message: e.message } };
     if (e instanceof RepoError) {

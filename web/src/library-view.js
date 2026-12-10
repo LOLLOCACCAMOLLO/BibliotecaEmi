@@ -39,7 +39,9 @@ export function renderLibrary(container, opts) {
   let shelfApi = null;
   let view = state.view ?? 'list'; // 'list' | 'sectors'
   let sectorPath = state.sectorPath ?? [];
-  const remember = () => Object.assign(state, { sortKey, dir, query, shown, view, sectorPath });
+  let leafShown = state.leafShown ?? PAGE; // libri mostrati nel settore aperto (100 alla volta)
+  let leaf = null;
+  const remember = () => Object.assign(state, { sortKey, dir, query, shown, view, sectorPath, leafShown });
 
   container.innerHTML = '';
   const title = h('h1', {}, 'Biblioteca ');
@@ -61,7 +63,7 @@ export function renderLibrary(container, opts) {
   btnSectors.addEventListener('click', () => { view = 'sectors'; render(); });
   btnShelves.addEventListener('click', () => { view = 'shelves'; render(); });
 
-  const goTo = (path) => { sectorPath = path; window.scrollTo?.(0, 0); render(); };
+  const goTo = (path) => { sectorPath = path; leafShown = PAGE; window.scrollTo?.(0, 0); render(); };
 
   function renderSectors() {
     const tree = sectorTree(books, dewey, sectorPath);
@@ -80,10 +82,11 @@ export function renderLibrary(container, opts) {
       });
     }
     list.innerHTML = '';
+    leaf = null;
     if (tree.books) {
-      const leaf = sortBooks(tree.books, 'author', 'asc');
+      leaf = sortBooks(tree.books, 'author', 'asc');
       if (!leaf.length) list.append(h('p', { class: 'empty' }, 'Nessun libro in questo settore'));
-      for (const b of leaf) list.append(row(b));
+      for (const b of leaf.slice(0, leafShown)) list.append(row(b));
       return;
     }
     const sectorRow = (label, n, onClick) => {
@@ -175,6 +178,12 @@ export function renderLibrary(container, opts) {
   }
 
   function loadMore() {
+    if (view === 'sectors' && leaf && leafShown < leaf.length) {
+      for (const b of leaf.slice(leafShown, leafShown + PAGE)) list.append(row(b));
+      leafShown += PAGE;
+      remember();
+      return;
+    }
     if (view !== 'list') return;
     if (shown >= visible.length) return;
     shown += PAGE;

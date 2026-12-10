@@ -3,40 +3,120 @@ import { call as defaultCall } from './api.js';
 import { findOwned } from '../../shared/dedupe.js';
 
 const KEY = 'appLibri.catalog';
-const EMPTY = () => ({ books: [], genres: [], dewey: {}, updatedAt: null });
+const EMPTY = () => ({ books: [], genres: [], dewey: {}, updatedAt: null, version: null });
 
-/** @returns {{books: object[], genres: string[], updatedAt: string|null}} */
-export function loadCatalog() {
+function normalize(c) {
+  if (!c || !Array.isArray(c.books)) return EMPTY();
+  return {
+    books: c.books,
+    genres: Array.isArray(c.genres) ? c.genres : [],
+    dewey: c.dewey && typeof c.dewey === 'object' ? c.dewey : {},
+    updatedAt: c.updatedAt ?? null,
+    version: c.version ?? null,
+  };
+}
+
+function readLocalStorage() {
   try {
-    const c = JSON.parse(localStorage.getItem(KEY) || 'null');
-    if (!c || !Array.isArray(c.books)) return EMPTY();
-    return {
-      books: c.books,
-      genres: Array.isArray(c.genres) ? c.genres : [],
-      dewey: c.dewey && typeof c.dewey === 'object' ? c.dewey : {},
-      updatedAt: c.updatedAt ?? null,
-    };
+    return normalize(JSON.parse(localStorage.getItem(KEY) || 'null'));
   } catch {
     return EMPTY();
   }
 }
 
+/**
+ * Archivio della copia: IndexedDB (centinaia di MB) quando c'è; localStorage (~5 milioni di caratteri,
+ * pochi per migliaia di libri con trama) solo come ripiego. Con IndexedDB si legge dalla memoria
+ * (istantaneo, sincrono) e si salva in sottofondo.
+ * @type {{load(): Promise<object|null>, save(c: object): Promise<void>}|null}
+ */
+let persist = typeof indexedDB !== 'undefined' ? idbStore() : null;
+let memory = null;
+
+/** Solo per i test (o per forzare il ripiego): null = localStorage. */
+export function useCatalogStore(adapter) {
+  persist = adapter;
+  memory = null;
+}
+
+/** All'avvio: carica la copia (e sposta quella vecchia da localStorage). @returns {Promise<void>|null} */
+export function initCatalog() {
+  if (!persist) return null;
+  return (async () => {
+    let data = null;
+    try {
+      data = await persist.load();
+    } catch {
+      // IndexedDB non disponibile (es. navigazione privata): si torna a localStorage.
+      persist = null;
+      memory = null;
+      return;
+    }
+    if (!data) {
+      const legacy = readLocalStorage();
+      data = legacy;
+      if (legacy.books.length) await persist.save(legacy).catch(() => {});
+    }
+    try { localStorage.removeItem(KEY); } catch { /* nulla da liberare */ }
+    memory = normalize(data);
+  })();
+}
+
+/** @returns {{books: object[], genres: string[], dewey: object, updatedAt: string|null, version: string|null}} */
+export function loadCatalog() {
+  if (persist) return memory ?? EMPTY();
+  return readLocalStorage();
+}
+
 function store(c) {
+  memory = c;
+  if (persist) {
+    persist.save(c).catch(() => { /* resta in memoria per questa sessione */ });
+    return;
+  }
   try {
     localStorage.setItem(KEY, JSON.stringify(c));
   } catch {
     /* spazio esaurito o archiviazione bloccata: si lavora con la rete */
   }
-  memory = c;
 }
 
-let memory = null;
+/** Adattatore IndexedDB minimo: un solo oggetto "catalog". */
+function idbStore() {
+  const open = () => new Promise((resolve, reject) => {
+    const req = indexedDB.open('appLibri', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('kv');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  let dbp = null; // una sola connessione: le scritture restano nell'ordine in cui sono chieste
+  const tx = async (mode, fn) => {
+    dbp = dbp ?? open();
+    const db = await dbp;
+    return new Promise((resolve, reject) => {
+      const t = db.transaction('kv', mode);
+      const req = fn(t.objectStore('kv'));
+      t.oncomplete = () => resolve(req.result);
+      t.onerror = () => reject(t.error);
+      t.onabort = () => reject(t.error);
+    });
+  };
+  return {
+    load: () => tx('readonly', (s) => s.get('catalog')).then((v) => v ?? null),
+    save: (c) => tx('readwrite', (s) => s.put(c, 'catalog')).then(() => {}),
+  };
+}
 
 /** Aggiorna dal backend; senza rete restituisce la cache. */
 export async function refreshCatalog(call = defaultCall) {
   try {
-    const { books, genres, dewey } = await call('catalog', {});
-    const c = { books: books ?? [], genres: genres ?? [], dewey: dewey ?? {}, updatedAt: new Date().toISOString() };
+    const current = loadCatalog();
+    // Con migliaia di libri il catalogo pesa MB: se il foglio non è cambiato non si riscarica.
+    const since = current.version && current.books.length ? { since: current.version } : {};
+    const res = await call('catalog', since);
+    if (res?.unchanged) return current; // niente da scaricare né da riscrivere
+    const { books, genres, dewey, version } = res;
+    const c = { books: books ?? [], genres: genres ?? [], dewey: dewey ?? {}, updatedAt: new Date().toISOString(), version: version ?? null };
     store(c);
     return c;
   } catch {
@@ -44,16 +124,26 @@ export async function refreshCatalog(call = defaultCall) {
   }
 }
 
-export function upsertLocal(book) {
+/**
+ * Dopo un salvataggio/eliminazione: la copia locale è di nuovo uguale al foglio solo se prima lo era
+ * (versione locale = versione "prima" del servizio). Allora si adotta la nuova e non si riscarica nulla.
+ */
+function adoptVersion(c, v) {
+  if (v?.version && v.versionBefore && c.version === v.versionBefore) c.version = v.version;
+}
+
+export function upsertLocal(book, versions) {
   const c = loadCatalog();
+  adoptVersion(c, versions);
   const i = c.books.findIndex((b) => b.id === book.id);
   if (i >= 0) c.books[i] = book;
   else c.books.unshift(book);
   store(c);
 }
 
-export function removeLocal(id) {
+export function removeLocal(id, versions) {
   const c = loadCatalog();
+  adoptVersion(c, versions);
   c.books = c.books.filter((b) => b.id !== id);
   store(c);
 }

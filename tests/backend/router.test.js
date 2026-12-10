@@ -46,7 +46,7 @@ test('azione sconosciuta → BAD_REQUEST', () => {
 
 test('catalog → books e genres', () => {
   const { deps } = makeDeps();
-  expect(handle(req('catalog'), deps)).toEqual({ ok: true, data: { books: [{ id: '1', title: 'A' }], genres: ['Romanzo', 'Saggio'], dewey: {} } });
+  expect(handle(req('catalog'), deps)).toEqual({ ok: true, data: { books: [{ id: '1', title: 'A' }], genres: ['Romanzo', 'Saggio'], dewey: {}, version: null } });
 });
 
 test('lookupIsbn con ISBN non valido → BAD_REQUEST con messaggio', () => {
@@ -447,14 +447,15 @@ describe('fillFromSbn: completa i libri già inseriti', () => {
     });
     const res = handle(req('fillFromSbn', {}), deps);
     expect(calls.fetchAll).toHaveLength(2);
-    expect(calls.fetchAll[0].map((r) => r.name)).toEqual(['sbn', 'sbn', 'sbn']);
-    expect(calls.fetchAll[1].map((r) => r.name)).toEqual(['sbnfull', 'sbnfull']);
+    // 'c' è già completo: non si cerca più (con migliaia di libri farebbe migliaia di richieste inutili).
+    expect(calls.fetchAll[0].map((r) => r.name)).toEqual(['sbn', 'sbn']);
+    expect(calls.fetchAll[1].map((r) => r.name)).toEqual(['sbnfull']);
     expect(calls.update).toEqual([
       { id: 'a', author: 'Zaccagnini, Guido', language: 'Catalano', pages: '341', series: 'Gli Adelphi', translator: 'Tommaso Landolfi', source: 'ISBN+GoogleBooks+SBN' },
       { id: 'b', author: 'Rossi, A; B', dewey: '780.3' },
     ]);
     expect(res.data).toEqual({
-      updated: 2, checked: 3, lastId: 'c', remaining: 0, aiFilled: 0,
+      updated: 2, checked: 2, lastId: 'b', remaining: 0, aiFilled: 0,
       proposals: [{ id: 'a', title: 'Gogol', current: '204.2', sbn: '158.12' }],
     });
   });
@@ -471,7 +472,7 @@ describe('fillFromSbn: completa i libri già inseriti', () => {
   });
 
   test('8 libri per giro, poi riprende dopo "after"', () => {
-    const books = Array.from({ length: 10 }, (_, i) => ({ id: `b${i}`, isbn: '' }));
+    const books = Array.from({ length: 10 }, (_, i) => ({ id: `b${i}`, isbn: '', author: 'Rossi, A <1900- >' }));
     const { deps } = sbnDeps(books, {});
     expect(handle(req('fillFromSbn', {}), deps).data).toMatchObject({ checked: 8, lastId: 'b7', remaining: 2 });
     expect(handle(req('fillFromSbn', { after: 'b7' }), deps).data).toMatchObject({ checked: 2, lastId: 'b9', remaining: 0 });
@@ -537,4 +538,145 @@ describe('fillFromSbn: secondo tentativo con l\'AI per Dewey e genere mancanti',
     handle(req('fillFromSbn', {}), deps);
     expect(calls.fetchAll).toHaveLength(0);
   });
+});
+
+test('completamenti: con updateMany disponibile, UNA scrittura per gruppo (una lettura del foglio)', () => {
+  const books = Array.from({ length: 3 }, (_, i) => ({ id: `b${i}`, title: 'T', isbn: '', author: `Rossi, Mario <19${i}0- >`, dewey: '100', genre: 'Saggio' }));
+  const { deps } = makeDeps();
+  deps.config.apiKey = '';
+  deps.repo.list = () => books;
+  deps.repo.update = () => { throw new Error('non per libro'); };
+  const batches = [];
+  deps.repo.updateMany = (ps) => { batches.push(ps); return ps.length; };
+  const res = handle(req('fillFromSbn', {}), deps);
+  expect(res.data.updated).toBe(3);
+  expect(batches).toHaveLength(1);
+  expect(batches[0].map((p) => p.author)).toEqual(['Rossi, Mario', 'Rossi, Mario', 'Rossi, Mario']);
+  deps.repo.list = () => [{ id: 'a', dewey: '204.2', suggested: 'Classificazione Dewey' }];
+  handle(req('setDewey', { changes: [{ id: 'a', dewey: '158.12' }] }), deps);
+  expect(batches).toHaveLength(2);
+});
+
+describe('fillFromSbn su migliaia di libri: solo quelli da completare, mai due volte', () => {
+  const okBrief = (r) => (/isbn=/.test(r.url) ? { status: 200, body: '{"briefRecords":[]}' } : { status: 200, body: '{}' });
+  function deps5000(books, checks = new Map(), apiKey = '') {
+    const calls = { fetchAll: [], marks: [] };
+    const { deps } = makeDeps({ http: { fetchAll: (reqs) => { calls.fetchAll.push(reqs); return reqs.map((r) => (/anthropic/.test(r.url) ? aiOk({ dewey: '', genre: '' }) : okBrief(r))); } } });
+    deps.config.apiKey = apiKey;
+    deps.repo.list = () => books;
+    deps.repo.updateMany = (ps) => ps.length;
+    deps.repo.checks = () => checks;
+    deps.repo.markChecks = (m) => calls.marks.push(m);
+    return { deps, calls };
+  }
+  const complete = (i) => ({ id: `c${String(i).padStart(5, '0')}`, title: 'T', author: 'Eco, Umberto', isbn: '9788845292613', pages: '300', series: 'S', translator: 'X', dewey: '853.914', genre: 'Romanzo', language: 'Italiano', suggested: '' });
+
+  test('5.000 libri completi → nessuna richiesta, nessun giro: si finisce subito', () => {
+    const books = Array.from({ length: 5000 }, (_, i) => complete(i));
+    const { deps, calls } = deps5000(books);
+    const res = handle(req('fillFromSbn', {}), deps);
+    expect(res.data).toMatchObject({ checked: 0, remaining: 0, updated: 0 });
+    expect(calls.fetchAll).toHaveLength(0);
+  });
+
+  test('si cercano su SBN solo i libri con campi vuoti mai cercati; poi vengono segnati', () => {
+    const books = [
+      complete(1),
+      { ...complete(2), series: '' },
+      { ...complete(3), series: '' },
+      { ...complete(4), isbn: '', series: '' },
+    ];
+    const { deps, calls } = deps5000(books, new Map([[books[2].id, { sbn: true, ai: false }]]));
+    const res = handle(req('fillFromSbn', {}), deps);
+    expect(calls.fetchAll[0].map((r) => r.url)).toEqual(['https://opac.sbn.it/opacmobilegw/search.json?isbn=9788845292613']);
+    expect(calls.marks).toEqual([{ sbn: [books[1].id], ai: [] }]);
+    expect(res.data).toMatchObject({ checked: 1, remaining: 0 });
+  });
+
+  test('AI: chiesta una volta sola per libro (anche se non sa rispondere)', () => {
+    const books = [{ ...complete(1), dewey: '', isbn: '' }, { ...complete(2), genre: '', isbn: '' }];
+    const { deps, calls } = deps5000(books, new Map([[books[1].id, { sbn: false, ai: true }]]), 'sk');
+    handle(req('fillFromSbn', {}), deps);
+    const aiReqs = calls.fetchAll.flat().filter((r) => /anthropic/.test(r.url));
+    expect(aiReqs).toHaveLength(1);
+    expect(calls.marks).toEqual([{ sbn: [], ai: [books[0].id] }]);
+  });
+
+  test('SBN irraggiungibile → il libro NON viene segnato (si riproverà)', () => {
+    const books = [{ ...complete(1), series: '' }];
+    const { deps, calls } = deps5000(books);
+    deps.http.fetchAll = (reqs) => { calls.fetchAll.push(reqs); return reqs.map(() => ({ status: 503, body: '' })); };
+    handle(req('fillFromSbn', {}), deps);
+    expect(calls.marks.every((m) => !m.sbn.length)).toBe(true);
+  });
+});
+
+describe('versione del catalogo', () => {
+  test('catalog con la versione attuale → solo "invariato" (nessuna lettura del foglio)', () => {
+    const { deps } = makeDeps();
+    deps.catalogVersion = () => 'v7';
+    deps.repo.list = () => { throw new Error('non deve leggere'); };
+    expect(handle(req('catalog', { since: 'v7' }), deps).data).toEqual({ unchanged: true, version: 'v7' });
+  });
+
+  test('catalog senza versione o con versione vecchia → tutto, con la versione', () => {
+    const { deps } = makeDeps();
+    deps.catalogVersion = () => 'v7';
+    expect(handle(req('catalog', { since: 'v6' }), deps).data).toMatchObject({ books: [{ id: '1', title: 'A' }], version: 'v7' });
+    expect(handle(req('catalog', {}), deps).data.version).toBe('v7');
+  });
+
+  test('le azioni che scrivono cambiano la versione; quelle che leggono no', () => {
+    const { deps } = makeDeps();
+    deps.bumpVersion = vi.fn();
+    handle(req('catalog'), deps);
+    handle(req('lookupIsbn', { isbn: '9788845292613' }), deps);
+    expect(deps.bumpVersion).not.toHaveBeenCalled();
+    handle(req('save', { book: { title: 'X' } }), deps);
+    handle(req('remove', { id: '1' }), deps);
+    expect(deps.bumpVersion).toHaveBeenCalledTimes(2);
+    handle(req('remove', { id: 'x' }), deps); // fallita: nessun cambio
+    expect(deps.bumpVersion).toHaveBeenCalledTimes(2);
+  });
+});
+
+test('versione non leggibile (Drive in errore) → catalogo completo, senza errore; anche il cambio versione non blocca', () => {
+  const { deps } = makeDeps();
+  deps.catalogVersion = () => { throw new Error('Drive giù'); };
+  deps.bumpVersion = () => { throw new Error('Proprietà giù'); };
+  const res = handle(req('catalog', { since: 'v1' }), deps);
+  expect(res.ok).toBe(true);
+  expect(res.data).toMatchObject({ books: [{ id: '1', title: 'A' }], version: null });
+  expect(handle(req('remove', { id: '1' }), deps).ok).toBe(true);
+});
+
+describe('versione dopo un salvataggio', () => {
+  test('save e remove restituiscono la versione prima e dopo (il telefono evita di riscaricare tutto)', () => {
+    const { deps } = makeDeps();
+    let n = 5;
+    deps.catalogVersion = () => `v${n}`;
+    deps.bumpVersion = () => { n += 1; };
+    expect(handle(req('save', { book: { title: 'X' } }), deps).data).toMatchObject({ versionBefore: 'v5', version: 'v6' });
+    expect(handle(req('remove', { id: '1' }), deps).data).toEqual({ versionBefore: 'v6', version: 'v7' });
+  });
+
+  test('azioni che non hanno scritto nulla non cambiano la versione', () => {
+    const { deps } = makeDeps();
+    deps.bumpVersion = vi.fn();
+    deps.repo.list = () => [];
+    handle(req('fillDewey', {}), deps); // nessun codice da completare
+    handle(req('fillCovers', {}), deps);
+    handle(req('fillFromSbn', {}), deps);
+    handle(req('setDewey', { changes: [] }), deps);
+    handle(req('enrich', { draft: draftWith({ title: 'X' }, {}) }), deps); // i nomi Dewey arrivano già al telefono
+    expect(deps.bumpVersion).not.toHaveBeenCalled();
+  });
+});
+
+test('i colori dei dorsi salvati non cambiano la versione (niente download continui)', () => {
+  const { deps } = makeDeps();
+  deps.bumpVersion = vi.fn();
+  deps.repo.setSpineColors = () => 8;
+  handle(req('saveSpineColors', { colors: { a: '#112233' } }), deps);
+  expect(deps.bumpVersion).not.toHaveBeenCalled();
 });

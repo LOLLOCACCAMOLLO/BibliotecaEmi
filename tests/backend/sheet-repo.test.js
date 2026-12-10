@@ -204,3 +204,67 @@ describe('colonna facoltativa Colore dorso', () => {
     expect(repo.list().find((x) => x.id === 'c').spineColor).toBe('');
   });
 });
+
+describe('updateMany: tanti libri con UNA lettura del foglio', () => {
+  const mk = (id, title, pages = '') => HEADERS.map((h) => ({ ID: id, 'Titolo e sottotitolo': title, 'Numero pagine': pages })[h] ?? '');
+
+  test('una sola lettura, scrive solo le colonne indicate, salta gli ID sconosciuti', () => {
+    const sheet = sheetWith(HEADERS, [mk('a', 'A'), mk('b', 'B'), mk('c', 'C')]);
+    const repo = new SheetRepo(sheet, genres(), deps);
+    sheet.reads = 0;
+    sheet.writes = [];
+    const n = repo.updateMany([{ id: 'a', pages: '341', series: 'Adelphi' }, { id: 'zz', title: 'X' }, { id: 'c', title: 'C2' }]);
+    expect(n).toBe(2);
+    expect(sheet.reads).toBe(1);
+    const col = (h) => HEADERS.indexOf(h) + 1;
+    const key = (w) => `${w.row},${w.col}`;
+    expect(sheet.writes.map(key).sort()).toEqual([
+      { row: 2, col: col('Numero pagine') }, { row: 2, col: col('Collana') }, { row: 4, col: col('Titolo e sottotitolo') },
+    ].map(key).sort());
+    expect(sheet.rows[1][HEADERS.indexOf('Numero pagine')]).toBe(341);
+    expect(sheet.rows[3][HEADERS.indexOf('Titolo e sottotitolo')]).toBe('C2');
+  });
+
+  test('l\'ID non si cambia; la Dewey resta testo', () => {
+    const sheet = sheetWith(HEADERS, [mk('a', 'A')]);
+    new SheetRepo(sheet, genres(), deps).updateMany([{ id: 'a', dewey: '020', newIdField: 'x' }]);
+    expect(sheet.rows[1][HEADERS.indexOf('Classificazione Dewey')]).toBe('020');
+    expect(sheet.rows[1][HEADERS.indexOf('ID')]).toBe('a');
+  });
+
+  test('lista vuota → nessuna lettura', () => {
+    const sheet = sheetWith(HEADERS, [mk('a', 'A')]);
+    const repo = new SheetRepo(sheet, genres(), deps);
+    sheet.reads = 0;
+    expect(repo.updateMany([])).toBe(0);
+    expect(sheet.reads).toBe(0);
+  });
+});
+
+describe('scheda "Controlli": libri già cercati su SBN o chiesti all\'AI', () => {
+  const repoWith = (checksRows) => {
+    const checks = new FakeSheet(checksRows);
+    return { repo: new SheetRepo(sheetWith(HEADERS), genres(), deps, null, checks), checks };
+  };
+
+  test('checks() legge ID → {sbn, ai}; scheda vuota o assente → nessun controllo', () => {
+    const { repo } = repoWith([['ID', 'SBN', 'AI'], ['a', '2026-12-10', ''], ['b', '', '2026-12-10']]);
+    const c = repo.checks();
+    expect(c.get('a')).toEqual({ sbn: true, ai: false });
+    expect(c.get('b')).toEqual({ sbn: false, ai: true });
+    expect(new SheetRepo(sheetWith(HEADERS), genres(), deps).checks().size).toBe(0);
+  });
+
+  test('markChecks: intestazioni se manca, aggiorna le righe esistenti, aggiunge le nuove in un\'unica scrittura', () => {
+    const { repo, checks } = repoWith([['ID', 'SBN', 'AI'], ['a', '', '2026-12-09']]);
+    checks.setValuesCalls = 0;
+    repo.markChecks({ sbn: ['a', 'n1'], ai: ['n1', 'n2'] });
+    expect(checks.rows).toEqual([
+      ['ID', 'SBN', 'AI'], ['a', '2026-12-01', '2026-12-09'], ['n1', '2026-12-01', '2026-12-01'], ['n2', '', '2026-12-01'],
+    ]);
+    expect(checks.setValuesCalls).toBe(1);
+    const { repo: r2, checks: empty } = repoWith([]);
+    r2.markChecks({ sbn: ['x'], ai: [] });
+    expect(empty.rows).toEqual([['ID', 'SBN', 'AI'], ['x', '2026-12-01', '']]);
+  });
+});

@@ -195,7 +195,7 @@ export function renderBookForm(container, draft, opts) {
     saveBtn.textContent = 'Salvataggio…';
     try {
       const res = await deps.call('save', payload);
-      deps.upsertLocal(res.book);
+      deps.upsertLocal(res.book, res);
       // Nomi della gerarchia Dewey: in background, senza far aspettare il salvataggio.
       if (res.book?.dewey) Promise.resolve().then(() => deps.call('fillDewey', { codes: [res.book.dewey] })).catch(() => {});
       opts.onDone(res.book);
@@ -210,8 +210,8 @@ export function renderBookForm(container, draft, opts) {
     if (!deps.confirm('Sei sicuro?')) return;
     deleteBtn.disabled = true;
     try {
-      await deps.call('remove', { id: book.id });
-      deps.removeLocal(book.id);
+      const res = await deps.call('remove', { id: book.id });
+      deps.removeLocal(book.id, res);
       opts.onDone();
     } catch (err) {
       showError(err?.message || 'Errore durante l\'eliminazione: riprova');

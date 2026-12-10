@@ -75,7 +75,7 @@ test('Salva: call save con book, suggested non modificati e copertina; poi upser
   expect(payload.book.title).toBe('Il nome della rosa');
   expect(payload.suggested).toEqual(['dewey']);
   expect(payload.coverImageBase64).toBe('JPEG');
-  expect(deps.upsertLocal).toHaveBeenCalledWith(expect.objectContaining({ id: 'new' }));
+  expect(deps.upsertLocal).toHaveBeenCalledWith(expect.objectContaining({ id: 'new' }), expect.anything());
   expect(onDone).toHaveBeenCalled();
 });
 
@@ -121,7 +121,7 @@ test('Elimina (edit): "Sei sicuro?" → remove, removeLocal, onDone', async () =
   await flush();
   expect(deps.confirm).toHaveBeenCalledWith('Sei sicuro?');
   expect(deps.call).toHaveBeenCalledWith('remove', { id: 'b1' });
-  expect(deps.removeLocal).toHaveBeenCalledWith('b1');
+  expect(deps.removeLocal).toHaveBeenCalledWith('b1', expect.anything());
   expect(onDone).toHaveBeenCalled();
 });
 

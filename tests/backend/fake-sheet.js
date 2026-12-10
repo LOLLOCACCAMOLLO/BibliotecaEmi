@@ -11,6 +11,7 @@ export class FakeSheet {
     this.formulas = { ...formulas }; // "r,c" → formula (es. "=HYPERLINK(...)")
     this.writes = []; // {row, col}
     this.setValuesCalls = 0;
+    this.reads = 0; // letture complete (getDataRange().getValues())
   }
   _width() {
     return Math.max(0, ...this.rows.map((r) => r.length));
@@ -28,7 +29,7 @@ export class FakeSheet {
   }
   getDataRange() {
     const w = this._width();
-    return { getValues: () => this.rows.map((r) => Array.from({ length: w }, (_, i) => (r[i] === undefined ? '' : r[i]))) };
+    return { getValues: () => (this.reads += 1) && this.rows.map((r) => Array.from({ length: w }, (_, i) => (r[i] === undefined ? '' : r[i]))) };
   }
   appendRow(arr) {
     // Come Sheets: una riga tutta vuota non viene aggiunta.
