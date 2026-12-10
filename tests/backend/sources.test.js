@@ -1,5 +1,6 @@
 import {
   buildIsbnRequests, buildTitleRequests, parseGoogleBooks, parseOpenLibrary, parseSbn, parseSource,
+  sbnBid, buildSbnFullRequest, parseSbnFull, personName, cleanAuthor, pagesOf, languageName,
 } from '../../backend/src/sources.js';
 
 const cfg = { googleBooksKey: 'KEY' };
@@ -47,9 +48,9 @@ test('parseGoogleBooks', () => {
 });
 
 test('parseGoogleBooks: più autori uniti, lingua sconosciuta lasciata com\'è', () => {
-  const r = parseGoogleBooks({ totalItems: 1, items: [{ volumeInfo: { title: 'X', authors: ['A', 'B'], language: 'pt' } }] });
+  const r = parseGoogleBooks({ totalItems: 1, items: [{ volumeInfo: { title: 'X', authors: ['A', 'B'], language: 'xx' } }] });
   expect(r.author).toBe('A; B');
-  expect(r.language).toBe('pt');
+  expect(r.language).toBe('xx');
 });
 
 test('parseGoogleBooks({totalItems:0}) → null', () => expect(parseGoogleBooks({ totalItems: 0 })).toBeNull());
@@ -112,4 +113,81 @@ test('parseSource: status non 200 o body non JSON → null', () => {
 test('parseOpenLibrary pulisce il Dewey con segni di segmentazione', () => {
   const json = { 'ISBN:1': { title: 'T', classifications: { dewey_decimal_class: ['780/.3'] } } };
   expect(parseOpenLibrary(json, '1').dewey).toBe('780.3');
+});
+
+describe('scheda completa SBN', () => {
+  const brief = { numFound: 2, briefRecords: [{ codiceIdentificativo: 'IT\\ICCU\\VIA\\0502101' }, { codiceIdentificativo: 'IT\\ICCU\\RMR\\1' }] };
+
+  test('sbnBid: codice del primo record, o null', () => {
+    expect(sbnBid(brief)).toBe('IT\\ICCU\\VIA\\0502101');
+    expect(sbnBid({ briefRecords: [] })).toBeNull();
+    expect(sbnBid(null)).toBeNull();
+  });
+
+  test('buildSbnFullRequest codifica il codice', () => {
+    expect(buildSbnFullRequest('IT\\ICCU\\VIA\\0502101')).toEqual({
+      name: 'sbnfull', url: 'https://opac.sbn.it/opacmobilegw/full.json?bid=IT%5CICCU%5CVIA%5C0502101',
+    });
+  });
+
+  test('parseSbnFull su record reali: pagine, collana senza numero, Dewey, traduttore dichiarato', () => {
+    expect(parseSbnFull({
+      classificazioneDewey: '891.733 (21.) NARRATIVA RUSSA, 1800-1917',
+      descrizioneFisica: '341 p. ; 20 cm',
+      collezione: 'Gli Adelphi ; 429',
+      nomi: ['[Autore]  Gogolʹ, Nikolaj Vasilʹevič', '[Traduttore]  Landolfi, Tommaso', '[Curatore]  Landolfi, Idolina'],
+    })).toEqual({ dewey: '891.733', pages: '341', series: 'Gli Adelphi', translator: 'Tommaso Landolfi' });
+  });
+
+  test('parseSbnFull: romani e tavole ignorati, più Dewey → la prima, traduttori senza ruolo ignorati', () => {
+    expect(parseSbnFull({
+      classificazioneDewey: '945.09 (14.) Storia. Italia. 1900-945.091 (21.) STORIA. ITALIA',
+      descrizioneFisica: 'LXVIII, 1333 p., [16] c. di tav. : ill. ; 22 cm',
+      nomi: ['Dončev, Anton', 'Fonseca, Augusto'],
+    })).toEqual({ dewey: '945.09', pages: '1333' });
+    expect(parseSbnFull({ descrizioneFisica: 'XXX, 264 p. ; 20 cm', nomi: ['[Traduttore]  Mattioli, Chiara <traduttrice>'] }))
+      .toEqual({ pages: '264', translator: 'Chiara Mattioli' });
+  });
+
+  test('parseSbnFull: errore o vuoto → null', () => {
+    expect(parseSbnFull({ error: { code: 1 } })).toBeNull();
+    expect(parseSbnFull(null)).toBeNull();
+  });
+});
+
+describe('ripuliture', () => {
+  test('cleanAuthor: via date e ":" ma resta "Cognome, Nome" (ordinamento per cognome composto)', () => {
+    expect(cleanAuthor('Zaccagnini, Guido <1952-2022>')).toBe('Zaccagnini, Guido');
+    expect(cleanAuthor('Pini, Lorenzo <1982-    >')).toBe('Pini, Lorenzo');
+    expect(cleanAuthor('La Motte, Diether : de')).toBe('La Motte, Diether de');
+    expect(cleanAuthor('Nikolaĭ Vasilʹevich  Gogolʹ')).toBe('Nikolaĭ Vasilʹevich Gogolʹ');
+  });
+
+  test('personName (traduttori): formato bibliotecario → Nome Cognome', () => {
+    expect(personName('Mattioli, Chiara <traduttrice>')).toBe('Chiara Mattioli');
+    expect(personName('Comunità di Bose')).toBe('Comunità di Bose');
+    expect(personName('Umberto Eco')).toBe('Umberto Eco');
+    expect(personName('')).toBe('');
+  });
+
+  test('pagesOf: numeri non credibili (0, 1) → vuoto', () => {
+    expect(pagesOf(0)).toBe('');
+    expect(pagesOf('1')).toBe('');
+    expect(pagesOf(312)).toBe('312');
+    expect(pagesOf(undefined)).toBe('');
+  });
+
+  test('languageName: codici ISO e nomi SBN → nome italiano', () => {
+    expect(languageName('ca')).toBe('Catalano');
+    expect(languageName('la')).toBe('Latino');
+    expect(languageName('ITALIANO')).toBe('Italiano');
+    expect(languageName('Francese')).toBe('Francese');
+    expect(languageName('xx')).toBe('xx');
+  });
+
+  test('parseGoogleBooks: pageCount 0 non conta', () => {
+    const r = parseGoogleBooks({ totalItems: 1, items: [{ volumeInfo: { title: 'X', pageCount: 0, language: 'ca' } }] });
+    expect(r.pages).toBeUndefined();
+    expect(r.language).toBe('Catalano');
+  });
 });

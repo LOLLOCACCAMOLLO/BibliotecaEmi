@@ -1,7 +1,9 @@
 // Router del backend: request {secret, action, payload} → response {ok, data|error}.
 import { normalizeIsbn } from '../../shared/isbn.js';
 import { HEADER_BY_KEY } from '../../shared/fields.js';
-import { buildIsbnRequests, buildTitleRequests, parseSource } from './sources.js';
+import {
+  buildIsbnRequests, buildTitleRequests, parseSource, sbnBid, buildSbnFullRequest, cleanAuthor, languageName, pagesOf,
+} from './sources.js';
 import { mergeSources } from './merge.js';
 import {
   AiError, buildVisionRequest, parseVisionResponse, buildPlotRequest, parsePlotResponse,
@@ -9,13 +11,17 @@ import {
   buildDeweyNamesRequest, parseDeweyNamesResponse,
 } from './ai.js';
 import { RepoError, UNKNOWN_DEWEY } from './sheet-repo.js';
-import { deweyLevels } from '../../shared/dewey.js';
+import { deweyLevels, cleanDewey } from '../../shared/dewey.js';
 
 // Pochi codici per chiamata: la risposta deve arrivare ben prima dei 30 s di attesa del telefono.
 const DEWEY_BATCH = 20;
 const COVER_BATCH = 10;
 const IMAGE_BATCH = 8;
 const IMAGE_MAX_BYTES = 300_000;
+const SBN_BATCH = 8;
+const DEWEY_HEADER = HEADER_BY_KEY.dewey;
+const digitsOf = (v) => String(v ?? '').replace(/[^0-9X]/gi, '');
+const suggestedList = (b) => String(b.suggested ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 
 /** Livelli dei codici mai chiesti finora (i "?" contano come già chiesti). */
 function deweyToAsk(codes, deps) {
@@ -62,9 +68,61 @@ const AI_DOWN = 'Riconoscimento non disponibile: usa il codice o inserisci a man
 const fail = (code, message) => { throw new ApiFailure(code, message); };
 const parseBody = (r) => { try { return JSON.parse(r.body); } catch { return null; } };
 
+/**
+ * Modifiche per un libro già salvato: ripuliture (autore, lingua, pagine, Dewey) e campi VUOTI
+ * riempiti dalla scheda SBN. Una Dewey stimata dall'AI e diversa da quella SBN non si tocca: si propone.
+ */
+function sbnChanges(b, sbn) {
+  const changes = {};
+  const set = (k, v) => { if (v !== String(b[k] ?? '')) changes[k] = v; };
+  const author = String(b.author ?? '');
+  if (author) set('author', author.split(';').map(cleanAuthor).join('; '));
+  if (b.language) set('language', languageName(b.language));
+  if (b.pages !== undefined && b.pages !== '' && !pagesOf(b.pages)) changes.pages = '';
+  const dewey = String(b.dewey ?? '');
+  if (dewey) set('dewey', cleanDewey(dewey) || dewey);
+  let usedSbn = false;
+  let proposal = null;
+  if (sbn) {
+    for (const k of ['pages', 'series', 'translator']) {
+      const current = k in changes ? changes[k] : String(b[k] ?? '');
+      if (!current.trim() && sbn[k]) { changes[k] = sbn[k]; usedSbn = true; }
+    }
+    if (!dewey && sbn.dewey) { changes.dewey = sbn.dewey; usedSbn = true; }
+    const cleaned = changes.dewey ?? dewey;
+    if (dewey && sbn.dewey && cleaned !== sbn.dewey && suggestedList(b).includes(DEWEY_HEADER)) {
+      proposal = { id: b.id, title: b.title ?? '', current: cleaned, sbn: sbn.dewey };
+    }
+  }
+  if (usedSbn && !String(b.source ?? '').split('+').includes('SBN')) changes.source = [b.source, 'SBN'].filter(Boolean).join('+');
+  return { changes, proposal };
+}
+
+/** Codice del record SBN in una risposta, o null. */
+const bidOf = (response) => (response?.status === 200 ? sbnBid(parseBody(response)) : null);
+
+/**
+ * Scheda completa SBN (pagine, collana, Dewey, traduttore) unita ai dati brevi.
+ * Un secondo giro: mai bloccante, se fallisce restano i dati brevi.
+ */
+function withSbnFull(briefData, briefResponse, deps) {
+  const bid = bidOf(briefResponse);
+  if (!briefData || !bid) return briefData;
+  try {
+    const [res] = deps.http.fetchAll([buildSbnFullRequest(bid)]);
+    const full = parseSource('sbnfull', res);
+    return full ? { ...briefData, ...full } : briefData;
+  } catch {
+    return briefData;
+  }
+}
+
 function lookup(reqs, deps, isbn, byIsbn) {
   const responses = deps.http.fetchAll(reqs);
-  const parts = reqs.map((r, i) => ({ name: r.name, data: parseSource(r.name, responses[i], isbn) }));
+  const parts = reqs.map((r, i) => {
+    const data = parseSource(r.name, responses[i], isbn);
+    return { name: r.name, data: r.name === 'sbn' ? withSbnFull(data, responses[i], deps) : data };
+  });
   return mergeSources(parts, { byIsbn });
 }
 
@@ -198,6 +256,50 @@ const actions = {
       }
     });
     return { updated, checked: batch.length, lastId: batch[batch.length - 1].id, remaining: pending.length - batch.length, skippedNoIsbn };
+  },
+
+  /**
+   * Pulsante "Completa dati da SBN": 8 libri alla volta (ordinati per ID, "after" = ultimo visto).
+   * Ripulisce i dati e riempie i campi vuoti; le Dewey dell'AI diverse da SBN tornano come proposte.
+   */
+  fillFromSbn(p, deps) {
+    const after = typeof p?.after === 'string' ? p.after : '';
+    const pending = deps.repo.list().filter((b) => String(b.id) > after).sort((x, y) => String(x.id).localeCompare(String(y.id)));
+    const batch = pending.slice(0, SBN_BATCH);
+    if (!batch.length) return { updated: 0, checked: 0, lastId: after, remaining: 0, proposals: [] };
+    const withIsbn = batch.filter((b) => digitsOf(b.isbn).length >= 10);
+    const briefReqs = withIsbn.map((b) => buildIsbnRequests(digitsOf(b.isbn), deps.config).find((r) => r.name === 'sbn'));
+    const briefs = briefReqs.length ? deps.http.fetchAll(briefReqs) : [];
+    const found = withIsbn.map((b, i) => ({ id: String(b.id), bid: bidOf(briefs[i]) })).filter((x) => x.bid);
+    const fulls = found.length ? deps.http.fetchAll(found.map((x) => buildSbnFullRequest(x.bid))) : [];
+    const sbnById = new Map(found.map((x, i) => [x.id, parseSource('sbnfull', fulls[i])]));
+    let updated = 0;
+    const proposals = [];
+    for (const b of batch) {
+      const { changes, proposal } = sbnChanges(b, sbnById.get(String(b.id)) ?? null);
+      if (proposal) proposals.push(proposal);
+      if (Object.keys(changes).length) {
+        deps.repo.update({ id: b.id, ...changes });
+        updated += 1;
+      }
+    }
+    return { updated, checked: batch.length, lastId: batch[batch.length - 1].id, remaining: pending.length - batch.length, proposals };
+  },
+
+  /** Dewey confermate: sostituite e tolte dai "Campi suggeriti". */
+  setDewey(p, deps) {
+    const changes = Array.isArray(p?.changes) ? p.changes : [];
+    const byId = new Map(deps.repo.list().map((b) => [String(b.id), b]));
+    let updated = 0;
+    for (const c of changes) {
+      const b = byId.get(String(c?.id));
+      const dewey = cleanDewey(c?.dewey);
+      if (!b || !dewey) continue;
+      const suggested = suggestedList(b).filter((h) => h !== DEWEY_HEADER).join(', ');
+      deps.repo.update({ id: b.id, dewey, suggested });
+      updated += 1;
+    }
+    return { updated };
   },
 
   /**

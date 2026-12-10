@@ -3,10 +3,12 @@ import { getSettings, saveSettings } from './settings.js';
 import { call } from './api.js';
 import {
   loadCatalog, refreshCatalog, findOwnedLocal, completeDeweyNames, completeCovers, loadSpineColors, saveSpineColor,
+  completeFromSbn, applyDewey,
 } from './catalog-cache.js';
 import { fillSpineColors, decodeBase64Image, NO_COLOR } from './spine-colors.js';
 import { renderLibrary } from './library-view.js';
 import { formatDiag } from './diag.js';
+import { renderDeweyProposals } from './sbn-review.js';
 import { renderBookForm } from './book-form.js';
 import { createScanFlow } from './scan-flow.js';
 import { mountScanView } from './scan-view.js';
@@ -163,6 +165,12 @@ const tabs = {
         <p class="muted" id="fillCoversOut" hidden></p>
       </div>
       <div class="notice">
+        <p><b>Completa dati da SBN</b><br><span class="muted">Riempie pagine, collana, traduttore e Dewey mancanti dei libri già salvati con la scheda del catalogo nazionale SBN, e ripulisce autori e lingue. Non cambia i dati già presenti.</span></p>
+        <button class="btn secondary" type="button" id="fillSbn">Completa dati da SBN</button>
+        <p class="muted" id="fillSbnOut" hidden></p>
+        <div id="sbnProposals" hidden></div>
+      </div>
+      <div class="notice">
         <p><b>Verifica fonti</b><br><span class="muted">Controlla che Google Books, Open Library e SBN rispondano al servizio.</span></p>
         <button class="btn secondary" type="button" id="diag">Verifica fonti</button>
         <pre class="diag-out" id="diagOut" hidden></pre>
@@ -180,6 +188,25 @@ const tabs = {
         diagOut.textContent = `Non riuscito: ${err.message}`;
       } finally {
         diagBtn.disabled = false;
+      }
+    });
+    const sbnBtn = el.querySelector('#fillSbn');
+    const sbnOut = el.querySelector('#fillSbnOut');
+    sbnBtn.addEventListener('click', async () => {
+      sbnBtn.disabled = true;
+      sbnOut.hidden = false;
+      sbnOut.textContent = 'Controllo i libri su SBN…';
+      renderDeweyProposals(el.querySelector('#sbnProposals'), [], async () => ({ updated: 0 }));
+      try {
+        const { updated, checked, proposals } = await completeFromSbn(call, (p) => {
+          sbnOut.textContent = `Controllati ${p.checked} libri, aggiornati: ${p.updated}${p.remaining ? ` · ne restano ${p.remaining}…` : ''}`;
+        });
+        sbnOut.textContent = checked ? `Fatto: ${updated} libri aggiornati su ${checked} controllati.` : 'Nessun libro nel catalogo.';
+        renderDeweyProposals(el.querySelector('#sbnProposals'), proposals, (changes) => applyDewey(call, changes));
+      } catch (err) {
+        sbnOut.textContent = `Non riuscito: ${err.message}`;
+      } finally {
+        sbnBtn.disabled = false;
       }
     });
     const coversBtn = el.querySelector('#fillCovers');

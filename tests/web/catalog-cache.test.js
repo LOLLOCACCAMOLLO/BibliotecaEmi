@@ -105,3 +105,35 @@ test('colori dei dorsi sul telefono: si salvano e si rileggono, separati dal cat
   await refreshCatalog(async () => ({ books: [], genres: [] }));
   expect(loadSpineColors()).toEqual({ a: '#112233', b: '#445566' });
 });
+
+test('completeFromSbn prosegue con after, raccoglie le proposte, poi aggiorna il catalogo', async () => {
+  const { completeFromSbn } = await import('../../web/src/catalog-cache.js');
+  const p1 = { id: 'a', title: 'A', current: '204.2', sbn: '158.12' };
+  const answers = [
+    { updated: 3, checked: 8, lastId: 'b7', remaining: 2, proposals: [p1] },
+    { updated: 1, checked: 2, lastId: 'b9', remaining: 0, proposals: [] },
+  ];
+  const call = vi.fn(async (action) => (action === 'fillFromSbn' ? answers.shift() : { books: [], genres: [] }));
+  const progress = [];
+  const res = await completeFromSbn(call, (p) => progress.push(p));
+  expect(call.mock.calls.filter(([a]) => a === 'fillFromSbn').map(([, p]) => p)).toEqual([{}, { after: 'b7' }]);
+  expect(res).toEqual({ updated: 4, checked: 10, proposals: [p1] });
+  expect(progress.at(-1)).toEqual({ updated: 4, checked: 10, remaining: 0 });
+  expect(call.mock.calls.at(-1)[0]).toBe('catalog');
+});
+
+test('applyDewey: sostituisce, chiede i nomi dei nuovi codici, aggiorna il catalogo; i nomi non bloccano', async () => {
+  const { applyDewey } = await import('../../web/src/catalog-cache.js');
+  const call = vi.fn(async (action) => {
+    if (action === 'setDewey') return { updated: 1 };
+    if (action === 'fillDewey') throw new Error('AI giù');
+    return { books: [], genres: [] };
+  });
+  const res = await applyDewey(call, [{ id: 'a', dewey: '158.12' }]);
+  expect(res).toEqual({ updated: 1 });
+  expect(call.mock.calls.map(([a, p]) => [a, p])).toEqual([
+    ['setDewey', { changes: [{ id: 'a', dewey: '158.12' }] }],
+    ['fillDewey', { codes: ['158.12'] }],
+    ['catalog', {}],
+  ]);
+});

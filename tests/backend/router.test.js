@@ -378,3 +378,109 @@ describe('libreria: immagini e colori', () => {
     expect(handle(req('saveSpineColors', { colors: { a: '#112233' } }), deps).data).toEqual({ saved: 1 });
   });
 });
+
+describe('scheda completa SBN nella ricerca', () => {
+  const sbnBrief = { status: 200, body: JSON.stringify({ briefRecords: [{ codiceIdentificativo: 'IT\\ICCU\\VIA\\1', titolo: 'Titolo', autorePrincipale: 'Rossi, Mario' }] }) };
+  const sbnFull = { status: 200, body: JSON.stringify({ descrizioneFisica: '341 p. ; 20 cm', collezione: 'Gli Adelphi ; 429', classificazioneDewey: '891.733 (21.) NARRATIVA' }) };
+
+  test('lookupIsbn: se SBN trova il libro, secondo giro con la scheda completa; i suoi dati entrano nella scheda', () => {
+    const calls = [];
+    const fetchAll = (reqs) => { calls.push(reqs); return reqs.map((r) => (r.name === 'sbn' ? sbnBrief : r.name === 'sbnfull' ? sbnFull : notFound)); };
+    const { deps } = makeDeps({ http: { fetchAll } });
+    const res = handle(req('lookupIsbn', { isbn: '9788845292613' }), deps);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toEqual([{ name: 'sbnfull', url: 'https://opac.sbn.it/opacmobilegw/full.json?bid=IT%5CICCU%5CVIA%5C1' }]);
+    expect(res.data.book).toMatchObject({ author: 'Rossi, Mario', pages: '341', series: 'Gli Adelphi', dewey: '891.733' });
+    expect(res.data.status.dewey).toBe('archive');
+    expect(res.data.book.source).toBe('ISBN+SBN');
+  });
+
+  test('lookupIsbn: scheda completa in errore → restano i dati brevi, nessun errore', () => {
+    const fetchAll = (reqs) => reqs.map((r) => (r.name === 'sbn' ? sbnBrief : r.name === 'sbnfull' ? { status: 500, body: '' } : notFound));
+    const { deps } = makeDeps({ http: { fetchAll } });
+    const res = handle(req('lookupIsbn', { isbn: '9788845292613' }), deps);
+    expect(res.ok).toBe(true);
+    expect(res.data.book.title).toBe('Titolo');
+    expect(res.data.status.pages).toBe('missing');
+  });
+
+  test('lookupIsbn: SBN non trova nulla → nessun secondo giro', () => {
+    const { deps, calls } = makeDeps();
+    handle(req('lookupIsbn', { isbn: '9788845292613' }), deps);
+    expect(calls.fetchAll).toHaveLength(1);
+  });
+});
+
+describe('fillFromSbn: completa i libri già inseriti', () => {
+  const brief = (bid) => ({ status: 200, body: JSON.stringify({ briefRecords: [{ codiceIdentificativo: bid }] }) });
+  const full = (o) => ({ status: 200, body: JSON.stringify(o) });
+  function sbnDeps(books, byIsbn) {
+    const calls = { fetchAll: [], update: [] };
+    const { deps } = makeDeps({
+      http: {
+        fetchAll: (reqs) => {
+          calls.fetchAll.push(reqs);
+          return reqs.map((r) => {
+            const isbn = (r.url.match(/isbn=(\d+)/) ?? [])[1];
+            if (r.name === 'sbn') return byIsbn[isbn] ? brief(`B${isbn}`) : { status: 200, body: '{"numFound":0,"briefRecords":[]}' };
+            const bidIsbn = decodeURIComponent(r.url.split('bid=')[1]).slice(1);
+            return full(byIsbn[bidIsbn]);
+          });
+        },
+      },
+    });
+    deps.repo.list = () => books;
+    deps.repo.update = (b) => { calls.update.push(b); return b; };
+    return { deps, calls };
+  }
+
+  test('riempie solo i campi vuoti o non credibili, ripulisce autore/lingua/Dewey, propone le Dewey AI diverse', () => {
+    const books = [
+      { id: 'a', title: 'Gogol', isbn: '9788845927614', author: 'Zaccagnini, Guido <1952-2022>', pages: '0', series: '', translator: '', dewey: '204.2', suggested: 'Genere, Classificazione Dewey', source: 'ISBN+GoogleBooks', language: 'ca' },
+      { id: 'b', title: 'Senza SBN', isbn: '9780486223605', author: 'Rossi, A <1950- >; B', pages: '312', dewey: '780/.3', source: 'ISBN+OpenLibrary' },
+      { id: 'c', title: 'Già completo', isbn: '9788834015186', author: 'La Motte, Diether de', pages: '377', series: 'Adagio', translator: 'X', dewey: '781.25', suggested: '', source: 'ISBN+SBN', language: 'Italiano' },
+    ];
+    const { deps, calls } = sbnDeps(books, {
+      '9788845927614': { descrizioneFisica: '341 p.', collezione: 'Gli Adelphi ; 429', classificazioneDewey: '158.12 (23.) X', nomi: ['[Traduttore]  Landolfi, Tommaso'] },
+      '9788834015186': { descrizioneFisica: '400 p.', collezione: 'Altra', classificazioneDewey: '781.3 (21.) X', nomi: [] },
+    });
+    const res = handle(req('fillFromSbn', {}), deps);
+    expect(calls.fetchAll).toHaveLength(2);
+    expect(calls.fetchAll[0].map((r) => r.name)).toEqual(['sbn', 'sbn', 'sbn']);
+    expect(calls.fetchAll[1].map((r) => r.name)).toEqual(['sbnfull', 'sbnfull']);
+    expect(calls.update).toEqual([
+      { id: 'a', author: 'Zaccagnini, Guido', language: 'Catalano', pages: '341', series: 'Gli Adelphi', translator: 'Tommaso Landolfi', source: 'ISBN+GoogleBooks+SBN' },
+      { id: 'b', author: 'Rossi, A; B', dewey: '780.3' },
+    ]);
+    expect(res.data).toEqual({
+      updated: 2, checked: 3, lastId: 'c', remaining: 0,
+      proposals: [{ id: 'a', title: 'Gogol', current: '204.2', sbn: '158.12' }],
+    });
+  });
+
+  test('Dewey vuota → presa da SBN; senza ISBN solo ripulitura, nessuna richiesta', () => {
+    const books = [
+      { id: 'a', title: 'T', isbn: '9788845927614', dewey: '', source: 'ISBN' },
+      { id: 'n', title: 'Vecchio', isbn: '', pages: '1' },
+    ];
+    const { deps, calls } = sbnDeps(books, { '9788845927614': { classificazioneDewey: '891.733 (21.) X' } });
+    handle(req('fillFromSbn', {}), deps);
+    expect(calls.fetchAll[0]).toHaveLength(1);
+    expect(calls.update).toEqual([{ id: 'a', dewey: '891.733', source: 'ISBN+SBN' }, { id: 'n', pages: '' }]);
+  });
+
+  test('8 libri per giro, poi riprende dopo "after"', () => {
+    const books = Array.from({ length: 10 }, (_, i) => ({ id: `b${i}`, isbn: '' }));
+    const { deps } = sbnDeps(books, {});
+    expect(handle(req('fillFromSbn', {}), deps).data).toMatchObject({ checked: 8, lastId: 'b7', remaining: 2 });
+    expect(handle(req('fillFromSbn', { after: 'b7' }), deps).data).toMatchObject({ checked: 2, lastId: 'b9', remaining: 0 });
+  });
+
+  test('setDewey: sostituisce e toglie la Dewey dai campi suggeriti', () => {
+    const { deps, calls } = makeDeps();
+    deps.repo.list = () => [{ id: 'a', dewey: '204.2', suggested: 'Genere, Classificazione Dewey' }];
+    const res = handle(req('setDewey', { changes: [{ id: 'a', dewey: '158.12' }, { id: 'zz', dewey: '100' }] }), deps);
+    expect(calls.update).toEqual([{ id: 'a', dewey: '158.12', suggested: 'Genere' }]);
+    expect(res.data).toEqual({ updated: 1 });
+  });
+});

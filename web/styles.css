@@ -141,3 +141,7 @@ h1 .count { font-size: 14px; font-weight: 400; color: var(--muted); }
 .pulled-info b { font-size: 16px; line-height: 1.25; }
 .pulled-info small { color: var(--muted); font-size: 13px; }
 .pulled-info .btn { padding: 9px; margin-top: 4px; }
+
+.dewey-proposals { list-style: none; padding: 0; margin: .5rem 0; }
+.dewey-proposals li { padding: .35rem 0; border-bottom: 1px solid #e5ded3; }
+.dewey-proposals label { display: flex; gap: .5rem; align-items: flex-start; }

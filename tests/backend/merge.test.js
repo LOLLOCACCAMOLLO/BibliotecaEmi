@@ -43,3 +43,13 @@ test('lo stato copre solo i campi editabili', () => {
   expect(status).not.toHaveProperty('id');
   expect(Object.keys(status)).toEqual(expect.arrayContaining(EDITION_KEYS));
 });
+
+test('pagine e Dewey: SBN (scheda completa) ha la precedenza su Google e Open Library', () => {
+  const { book } = mergeSources([
+    { name: 'google', data: { pages: '300' } },
+    { name: 'openlibrary', data: { dewey: '853.914' } },
+    { name: 'sbn', data: { pages: '341', dewey: '914.52' } },
+  ], { byIsbn: true });
+  expect(book.pages).toBe('341');
+  expect(book.dewey).toBe('914.52');
+});

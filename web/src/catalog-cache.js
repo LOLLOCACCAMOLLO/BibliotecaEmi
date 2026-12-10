@@ -129,3 +129,37 @@ export function saveSpineColor(id, hex) {
     localStorage.setItem(COLORS_KEY, JSON.stringify({ ...loadSpineColors(), [id]: hex }));
   } catch { /* archiviazione piena: il colore vale solo per questa sessione */ }
 }
+
+/**
+ * Pulsante "Completa dati da SBN": 8 libri alla volta finché non ne restano, poi aggiorna il catalogo.
+ * Le Dewey stimate dall'AI e diverse da quelle SBN non si toccano: tornano come proposte da confermare.
+ * @returns {Promise<{updated: number, checked: number, proposals: object[]}>}
+ */
+export async function completeFromSbn(call = defaultCall, onProgress = () => {}) {
+  let updated = 0;
+  let checked = 0;
+  const proposals = [];
+  let after;
+  for (let i = 0; i < 500; i++) {
+    const r = await call('fillFromSbn', after ? { after } : {});
+    updated += r.updated;
+    checked += r.checked;
+    proposals.push(...(r.proposals ?? []));
+    onProgress({ updated, checked, remaining: r.remaining });
+    if (!r.remaining || !r.checked) break;
+    after = r.lastId;
+  }
+  await refreshCatalog(call);
+  return { updated, checked, proposals };
+}
+
+/** Dewey SBN confermate: sostituite, poi i nomi dei nuovi codici (mai bloccante), poi il catalogo. */
+export async function applyDewey(call = defaultCall, changes = []) {
+  if (!changes.length) return { updated: 0 };
+  const res = await call('setDewey', { changes });
+  try {
+    await call('fillDewey', { codes: changes.map((c) => c.dewey) });
+  } catch { /* i nomi si possono completare dopo con "Completa nomi Dewey" */ }
+  await refreshCatalog(call);
+  return res;
+}

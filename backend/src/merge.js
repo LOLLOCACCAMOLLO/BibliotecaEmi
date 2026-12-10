@@ -1,7 +1,8 @@
 // Unione dei risultati degli archivi in un Draft con lo stato di ogni campo.
 import { EDITABLE_KEYS, EDITION_KEYS, emptyBook } from '../../shared/fields.js';
 
-const SBN_FIRST = ['publisher', 'series', 'translator', 'edition'];
+// SBN (con la scheda completa) è più preciso sui dati dell'edizione e ha la Dewey dei bibliotecari.
+const SBN_FIRST = ['publisher', 'series', 'translator', 'edition', 'pages', 'dewey'];
 const ORDER_DEFAULT = ['google', 'openlibrary', 'sbn'];
 const ORDER_SBN_FIRST = ['sbn', 'google', 'openlibrary'];
 const LABEL = { google: 'GoogleBooks', openlibrary: 'OpenLibrary', sbn: 'SBN' };
