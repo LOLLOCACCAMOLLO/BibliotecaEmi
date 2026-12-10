@@ -429,6 +429,7 @@ describe('fillFromSbn: completa i libri già inseriti', () => {
         },
       },
     });
+    deps.config.apiKey = ''; // qui si prova solo SBN
     deps.repo.list = () => books;
     deps.repo.update = (b) => { calls.update.push(b); return b; };
     return { deps, calls };
@@ -453,7 +454,7 @@ describe('fillFromSbn: completa i libri già inseriti', () => {
       { id: 'b', author: 'Rossi, A; B', dewey: '780.3' },
     ]);
     expect(res.data).toEqual({
-      updated: 2, checked: 3, lastId: 'c', remaining: 0,
+      updated: 2, checked: 3, lastId: 'c', remaining: 0, aiFilled: 0,
       proposals: [{ id: 'a', title: 'Gogol', current: '204.2', sbn: '158.12' }],
     });
   });
@@ -482,5 +483,58 @@ describe('fillFromSbn: completa i libri già inseriti', () => {
     const res = handle(req('setDewey', { changes: [{ id: 'a', dewey: '158.12' }, { id: 'zz', dewey: '100' }] }), deps);
     expect(calls.update).toEqual([{ id: 'a', dewey: '158.12', suggested: 'Genere' }]);
     expect(res.data).toEqual({ updated: 1 });
+  });
+});
+
+describe('fillFromSbn: secondo tentativo con l\'AI per Dewey e genere mancanti', () => {
+  function aiDeps(books, aiAnswer, { apiKey = 'sk' } = {}) {
+    const calls = { fetchAll: [], update: [] };
+    const { deps } = makeDeps({
+      http: {
+        fetchAll: (reqs) => {
+          calls.fetchAll.push(reqs);
+          return reqs.map((r) => (/anthropic/.test(r.url) ? aiAnswer(JSON.parse(r.payload)) : { status: 200, body: '{"briefRecords":[]}' }));
+        },
+      },
+    });
+    deps.config.apiKey = apiKey;
+    deps.repo.list = () => books;
+    deps.repo.update = (b) => { calls.update.push(b); return b; };
+    return { deps, calls };
+  }
+
+  test('chiede all\'AI solo per i libri senza Dewey o genere, in un solo giro; riempie solo i vuoti e li segna come suggeriti', () => {
+    const books = [
+      { id: 'a', title: 'Enciclopedia della musica II', isbn: '9788806158507', dewey: '', genre: '', suggested: '' },
+      { id: 'b', title: 'Enciclopedia della musica V', isbn: '', dewey: '780.3', genre: '', suggested: 'Trama' },
+      { id: 'c', title: 'Completo', isbn: '', dewey: '853.914', genre: 'Romanzo', suggested: '' },
+      { id: 'd', title: '', isbn: '', dewey: '', genre: '' },
+    ];
+    const { deps, calls } = aiDeps(books, () => aiOk({ dewey: '780.3', genre: 'Saggio' }));
+    const res = handle(req('fillFromSbn', {}), deps);
+    const aiCalls = calls.fetchAll.filter((reqs) => reqs.some((r) => /anthropic/.test(r.url)));
+    expect(aiCalls).toHaveLength(1);
+    expect(aiCalls[0]).toHaveLength(2);
+    expect(calls.update).toEqual([
+      { id: 'a', dewey: '780.3', genre: 'Saggio', suggested: 'Genere, Classificazione Dewey' },
+      { id: 'b', genre: 'Saggio', suggested: 'Trama, Genere' },
+    ]);
+    expect(res.data).toMatchObject({ updated: 2, aiFilled: 2 });
+  });
+
+  test('l\'AI non sa o non risponde → nessuna modifica, nessun errore', () => {
+    const books = [{ id: 'a', title: 'X', isbn: '', dewey: '', genre: '' }];
+    const { deps, calls } = aiDeps(books, () => ({ status: 529, body: '{}' }));
+    const res = handle(req('fillFromSbn', {}), deps);
+    expect(res.ok).toBe(true);
+    expect(calls.update).toEqual([]);
+    expect(res.data.aiFilled).toBe(0);
+  });
+
+  test('senza chiave AI → nessuna richiesta all\'AI', () => {
+    const books = [{ id: 'a', title: 'X', isbn: '', dewey: '', genre: '' }];
+    const { deps, calls } = aiDeps(books, () => aiOk({ dewey: '100', genre: 'Saggio' }), { apiKey: '' });
+    handle(req('fillFromSbn', {}), deps);
+    expect(calls.fetchAll).toHaveLength(0);
   });
 });

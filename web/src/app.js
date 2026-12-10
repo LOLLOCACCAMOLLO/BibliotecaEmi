@@ -165,7 +165,7 @@ const tabs = {
         <p class="muted" id="fillCoversOut" hidden></p>
       </div>
       <div class="notice">
-        <p><b>Completa dati da SBN</b><br><span class="muted">Riempie pagine, collana, traduttore e Dewey mancanti dei libri già salvati con la scheda del catalogo nazionale SBN, e ripulisce autori e lingue. Non cambia i dati già presenti.</span></p>
+        <p><b>Completa dati da SBN</b><br><span class="muted">Riempie pagine, collana, traduttore e Dewey mancanti dei libri già salvati con la scheda del catalogo nazionale SBN, e ripulisce autori e lingue. Se mancano ancora Dewey o genere li chiede all'AI. Non cambia i dati già presenti.</span></p>
         <button class="btn secondary" type="button" id="fillSbn">Completa dati da SBN</button>
         <p class="muted" id="fillSbnOut" hidden></p>
         <div id="sbnProposals" hidden></div>
@@ -198,10 +198,11 @@ const tabs = {
       sbnOut.textContent = 'Controllo i libri su SBN…';
       renderDeweyProposals(el.querySelector('#sbnProposals'), [], async () => ({ updated: 0 }));
       try {
-        const { updated, checked, proposals } = await completeFromSbn(call, (p) => {
+        const { updated, checked, proposals, aiFilled } = await completeFromSbn(call, (p) => {
           sbnOut.textContent = `Controllati ${p.checked} libri, aggiornati: ${p.updated}${p.remaining ? ` · ne restano ${p.remaining}…` : ''}`;
         });
-        sbnOut.textContent = checked ? `Fatto: ${updated} libri aggiornati su ${checked} controllati.` : 'Nessun libro nel catalogo.';
+        const ai = aiFilled ? ` Per ${aiFilled} libri senza Dewey o genere li ha proposti l'AI (in giallo, "Campi suggeriti").` : '';
+        sbnOut.textContent = checked ? `Fatto: ${updated} libri aggiornati su ${checked} controllati.${ai}` : 'Nessun libro nel catalogo.';
         renderDeweyProposals(el.querySelector('#sbnProposals'), proposals, (changes) => applyDewey(call, changes));
       } catch (err) {
         sbnOut.textContent = `Non riuscito: ${err.message}`;

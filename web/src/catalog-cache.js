@@ -138,19 +138,26 @@ export function saveSpineColor(id, hex) {
 export async function completeFromSbn(call = defaultCall, onProgress = () => {}) {
   let updated = 0;
   let checked = 0;
+  let aiFilled = 0;
   const proposals = [];
   let after;
   for (let i = 0; i < 500; i++) {
     const r = await call('fillFromSbn', after ? { after } : {});
     updated += r.updated;
+    aiFilled += r.aiFilled ?? 0;
     checked += r.checked;
     proposals.push(...(r.proposals ?? []));
     onProgress({ updated, checked, remaining: r.remaining });
     if (!r.remaining || !r.checked) break;
     after = r.lastId;
   }
+  if (updated) {
+    try {
+      await call('fillDewey', {}); // nomi dei settori dei nuovi codici Dewey
+    } catch { /* si possono completare dopo con "Completa nomi Dewey" */ }
+  }
   await refreshCatalog(call);
-  return { updated, checked, proposals };
+  return { updated, checked, proposals, aiFilled };
 }
 
 /** Dewey SBN confermate: sostituite, poi i nomi dei nuovi codici (mai bloccante), poi il catalogo. */

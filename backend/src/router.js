@@ -98,6 +98,38 @@ function sbnChanges(b, sbn) {
   return { changes, proposal };
 }
 
+/**
+ * Secondo tentativo con l'AI per i libri ancora senza Dewey o genere (tutti in UN giro).
+ * Riempie solo i vuoti e li aggiunge ai "Campi suggeriti". Mai bloccante. @returns {number} libri completati
+ */
+function classifyMissing(planned, deps) {
+  if (!deps.config.apiKey) return 0;
+  const value = ({ b, changes }, k) => String(changes[k] ?? b[k] ?? '').trim();
+  const todo = planned.filter((p) => String(p.b.title ?? '').trim() && (!value(p, 'dewey') || !value(p, 'genre')));
+  if (!todo.length) return 0;
+  const genres = deps.repo.genres?.() ?? [];
+  let responses;
+  try {
+    responses = deps.http.fetchAll(todo.map((p) => buildClassifyRequest({ ...p.b, ...p.changes }, genres, deps.config)));
+  } catch {
+    return 0;
+  }
+  let filled = 0;
+  todo.forEach((p, i) => {
+    let c;
+    try { c = parseClassifyResponse(responses[i].status, parseBody(responses[i]), genres); } catch { return; }
+    const added = [];
+    for (const k of ['genre', 'dewey']) {
+      if (!value(p, k) && c[k]) { p.changes[k] = c[k]; added.push(HEADER_BY_KEY[k]); }
+    }
+    if (!added.length) return;
+    const suggested = suggestedList(p.b);
+    p.changes.suggested = [...suggested, ...added.filter((h) => !suggested.includes(h))].join(', ');
+    filled += 1;
+  });
+  return filled;
+}
+
 /** Codice del record SBN in una risposta, o null. */
 const bidOf = (response) => (response?.status === 200 ? sbnBid(parseBody(response)) : null);
 
@@ -266,24 +298,28 @@ const actions = {
     const after = typeof p?.after === 'string' ? p.after : '';
     const pending = deps.repo.list().filter((b) => String(b.id) > after).sort((x, y) => String(x.id).localeCompare(String(y.id)));
     const batch = pending.slice(0, SBN_BATCH);
-    if (!batch.length) return { updated: 0, checked: 0, lastId: after, remaining: 0, proposals: [] };
+    if (!batch.length) return { updated: 0, checked: 0, lastId: after, remaining: 0, proposals: [], aiFilled: 0 };
     const withIsbn = batch.filter((b) => digitsOf(b.isbn).length >= 10);
     const briefReqs = withIsbn.map((b) => buildIsbnRequests(digitsOf(b.isbn), deps.config).find((r) => r.name === 'sbn'));
     const briefs = briefReqs.length ? deps.http.fetchAll(briefReqs) : [];
     const found = withIsbn.map((b, i) => ({ id: String(b.id), bid: bidOf(briefs[i]) })).filter((x) => x.bid);
     const fulls = found.length ? deps.http.fetchAll(found.map((x) => buildSbnFullRequest(x.bid))) : [];
     const sbnById = new Map(found.map((x, i) => [x.id, parseSource('sbnfull', fulls[i])]));
-    let updated = 0;
     const proposals = [];
-    for (const b of batch) {
+    const planned = batch.map((b) => {
       const { changes, proposal } = sbnChanges(b, sbnById.get(String(b.id)) ?? null);
       if (proposal) proposals.push(proposal);
+      return { b, changes };
+    });
+    const aiFilled = classifyMissing(planned, deps);
+    let updated = 0;
+    for (const { b, changes } of planned) {
       if (Object.keys(changes).length) {
         deps.repo.update({ id: b.id, ...changes });
         updated += 1;
       }
     }
-    return { updated, checked: batch.length, lastId: batch[batch.length - 1].id, remaining: pending.length - batch.length, proposals };
+    return { updated, checked: batch.length, lastId: batch[batch.length - 1].id, remaining: pending.length - batch.length, proposals, aiFilled };
   },
 
   /** Dewey confermate: sostituite e tolte dai "Campi suggeriti". */
