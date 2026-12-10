@@ -119,6 +119,7 @@ const tabs = {
     const mountCamera = () => {
       camera = mountScanView(el, {
         onBarcode: flow.onBarcode,
+        onTypedIsbn: flow.onBarcode, // stesso percorso di un codice scansionato
         onCoverFrame: flow.onCoverFrame,
         onManual: () => ui.showForm(manualDraft()),
         onModeChange: () => flow.resetCoverFailures(),

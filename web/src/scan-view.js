@@ -2,6 +2,7 @@
 import { BrowserMultiFormatReader } from '@zxing/browser';
 import { BarcodeFormat, DecodeHintType } from '@zxing/library';
 import { frameMetrics, SteadinessTracker } from './cover-detector.js';
+import { openIsbnEntry } from './isbn-entry.js';
 import { chooseBackCamera, videoConstraints, focusConstraints, nextCamera, describeCamera } from './camera.js';
 
 const HINT_MSG = {
@@ -20,6 +21,7 @@ function h(tag, attrs = {}, text) {
 /**
  * @param {HTMLElement} container
  * @param {{onBarcode(text: string): void, onCoverFrame(jpegBase64: string): void, onManual(): void,
+ *          onTypedIsbn(isbn: string): void,
  *          onModeChange?(mode: 'code'|'cover'): void}} handlers
  * @param {{tracker?: object}} [opts]
  */
@@ -40,6 +42,7 @@ export function mountScanView(container, handlers, opts = {}) {
   const frame = h('div', { class: 'frame' });
   const msg = h('div', { class: 'msg' }, HINT_MSG.code);
   const manual = h('button', { type: 'button', class: 'manual' }, 'Inserisci a mano');
+  const typeIsbn = h('button', { type: 'button', class: 'type-isbn' }, '⌨ Digita ISBN');
   const switchLens = h('button', { type: 'button', class: 'lens' }, '🔄 Cambia obiettivo');
   const infoBtn = h('button', { type: 'button', class: 'info', 'aria-label': 'Informazioni fotocamera' }, 'ⓘ');
   const diag = h('div', { class: 'diag', hidden: '' });
@@ -47,7 +50,7 @@ export function mountScanView(container, handlers, opts = {}) {
   const btnCode = h('button', { type: 'button', class: 'on' }, 'Codice');
   const btnCover = h('button', { type: 'button' }, 'Copertina');
   sw.append(btnCode, btnCover);
-  root.append(video, frame, msg, manual, switchLens, infoBtn, diag, sw);
+  root.append(video, frame, msg, manual, typeIsbn, switchLens, infoBtn, diag, sw);
   container.append(root);
 
   const small = document.createElement('canvas');
@@ -215,7 +218,9 @@ export function mountScanView(container, handlers, opts = {}) {
     retry.addEventListener('click', () => mountScanView(container, handlers, opts));
     const manualBtn = h('button', { type: 'button', class: 'btn secondary' }, 'Inserisci a mano');
     manualBtn.addEventListener('click', () => handlers.onManual());
-    box.append(retry, manualBtn);
+    const typeBtn = h('button', { type: 'button', class: 'btn secondary' }, 'Digita ISBN');
+    typeBtn.addEventListener('click', () => openIsbnEntry(box, { onSubmit: (isbn) => handlers.onTypedIsbn(isbn), onCancel: () => {} }));
+    box.append(retry, manualBtn, typeBtn);
     root.append(box);
     root.classList.add('scan-error');
   }
@@ -223,6 +228,15 @@ export function mountScanView(container, handlers, opts = {}) {
   btnCode.addEventListener('click', () => setMode('code'));
   btnCover.addEventListener('click', () => setMode('cover'));
   manual.addEventListener('click', () => handlers.onManual());
+  let entry = null;
+  typeIsbn.addEventListener('click', () => {
+    if (entry) return;
+    paused = true; // niente letture automatiche mentre si scrive
+    entry = openIsbnEntry(root, {
+      onSubmit: (isbn) => { entry = null; handlers.onTypedIsbn(isbn); },
+      onCancel: () => { entry = null; paused = false; tracker.reset(); prevGray = null; },
+    });
+  });
   switchLens.addEventListener('click', () => changeLens());
   infoBtn.addEventListener('click', () => {
     diag.hidden = !diag.hidden;

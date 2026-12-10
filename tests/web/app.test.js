@@ -51,3 +51,11 @@ test('con la fotocamera accesa: nascosta → stop; di nuovo visibile → riacces
   expect(cameras.length).toBe(before + 1);
   expect(document.querySelector('.scan')).not.toBeNull();
 });
+
+test('ISBN digitato a mano: stessa ricerca di un codice scansionato', async () => {
+  const { call } = await import('../../web/src/api.js');
+  document.querySelector('[data-tab="scan"]').click();
+  call.mockClear();
+  await handlers.onTypedIsbn('9788845927614');
+  expect(call).toHaveBeenCalledWith('lookupIsbn', { isbn: '9788845927614' });
+});

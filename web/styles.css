@@ -145,3 +145,8 @@ h1 .count { font-size: 14px; font-weight: 400; color: var(--muted); }
 .dewey-proposals { list-style: none; padding: 0; margin: .5rem 0; }
 .dewey-proposals li { padding: .35rem 0; border-bottom: 1px solid #e5ded3; }
 .dewey-proposals label { display: flex; gap: .5rem; align-items: flex-start; }
+
+.scan .type-isbn { position: absolute; right: 16px; top: calc(env(safe-area-inset-top) + 104px); border: 0; border-radius: 14px; padding: 6px 12px; background: rgba(0,0,0,.55); color: #fff; font-size: 13px; }
+.scan .isbn-entry { position: absolute; left: 16px; right: 16px; top: 30%; z-index: 5; background: #fff; color: #222; border-radius: 14px; padding: 16px; box-shadow: 0 8px 30px rgba(0,0,0,.4); display: grid; gap: 8px; }
+.scan .isbn-entry input { font-size: 22px; letter-spacing: 1px; padding: 10px; }
+.notice .isbn-entry { display: grid; gap: 8px; margin-top: 12px; }
