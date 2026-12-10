@@ -1,4 +1,4 @@
-import { deweyLevels, missingCodes, deweyChain, sectorTree } from '../../shared/dewey.js';
+import { deweyLevels, missingCodes, deweyChain, sectorTree, cleanDewey } from '../../shared/dewey.js';
 
 test('livelli di 853.914', () =>
   expect(deweyLevels('853.914')).toEqual(['800', '850', '853', '853.9', '853.91', '853.914']));
@@ -73,4 +73,11 @@ describe('correzioni', () => {
     expect(sectorTree(books, dict, ['800', '800']).crumbs).toEqual([{ code: '800', name: 'Letteratura' }]);
     expect(sectorTree(books, dict, ['800', '800', '800']).crumbs).toEqual([{ code: '800', name: 'Letteratura' }]);
   });
+});
+
+test('cleanDewey: punti in più (es. "700.411.2" da Open Library) → un solo punto decimale, cifre conservate', () => {
+  expect(cleanDewey('700.411.2')).toBe('700.4112');
+  expect(cleanDewey('780/.3')).toBe('780.3');
+  expect(cleanDewey('853.914')).toBe('853.914');
+  expect(deweyLevels('700.411.2').slice(0, 3)).toEqual(['700', '700.4', '700.41']);
 });

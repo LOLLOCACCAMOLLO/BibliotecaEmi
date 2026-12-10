@@ -3,9 +3,13 @@
 const VALID = /^(\d{3})(?:\.(\d+))?$/;
 export const UNCLASSIFIED = 'none';
 
-/** Toglie i segni di segmentazione delle edizioni Dewey ("780/.3", "853'.914") e la virgola decimale. */
+/**
+ * Toglie i segni di segmentazione delle edizioni Dewey ("780/.3", "853'.914"), la virgola decimale
+ * e i punti in più ("700.411.2" di Open Library → "700.4112"): resta un solo punto, cifre conservate.
+ */
 export function cleanDewey(code) {
-  return String(code ?? '').trim().replace(/[/']/g, '').replace(',', '.');
+  const [head, ...rest] = String(code ?? '').trim().replace(/[/']/g, '').replace(',', '.').split('.');
+  return rest.length ? `${head}.${rest.join('')}` : head;
 }
 
 function parse(code) {
