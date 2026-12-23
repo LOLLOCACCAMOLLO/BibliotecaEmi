@@ -680,3 +680,13 @@ test('i colori dei dorsi salvati non cambiano la versione (niente download conti
   handle(req('saveSpineColors', { colors: { a: '#112233' } }), deps);
   expect(deps.bumpVersion).not.toHaveBeenCalled();
 });
+
+test('save e remove passano dal blocco (uno alla volta), le letture no', () => {
+  const withLock = vi.fn((fn) => fn());
+  const { deps } = makeDeps({ withLock });
+  handle(req('save', { book: { title: 'T' }, suggested: [] }), deps);
+  handle(req('remove', { id: 'ok' }), deps);
+  expect(withLock).toHaveBeenCalledTimes(2);
+  handle(req('catalog'), deps);
+  expect(withLock).toHaveBeenCalledTimes(2);
+});

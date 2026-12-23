@@ -2,7 +2,7 @@
 import { getSettings, saveSettings } from './settings.js';
 import { call } from './api.js';
 import {
-  initCatalog, loadCatalog, refreshCatalog, findOwnedLocal, completeDeweyNames, completeCovers, loadSpineColors, saveSpineColor,
+  initCatalog, loadCatalog, refreshCatalog, findOwnedLocal, upsertLocal, mergeDeweyLocal, completeDeweyNames, completeCovers, loadSpineColors, saveSpineColor,
   completeFromSbn, applyDewey,
 } from './catalog-cache.js';
 import { fillSpineColors, decodeBase64Image, NO_COLOR } from './spine-colors.js';
@@ -12,6 +12,8 @@ import { renderDeweyProposals } from './sbn-review.js';
 import { renderBookForm } from './book-form.js';
 import { createScanFlow } from './scan-flow.js';
 import { mountScanView } from './scan-view.js';
+import { createScanQueue } from './scan-queue.js';
+import { renderQueue } from './queue-view.js';
 import { EDITABLE_KEYS, emptyBook } from '../../shared/fields.js';
 
 const view = () => document.getElementById('view');
@@ -22,6 +24,23 @@ let visibility = null;
 const libraryState = {};
 /** Libri di cui si è già tentato il colore del dorso in questa sessione. */
 const spineTried = new Set();
+/** Coda della scansione rapida: vive quanto l'app, qualunque scheda si guardi. */
+const queue = createScanQueue({
+  call, findOwned: findOwnedLocal, genres: () => loadCatalog().genres ?? [], upsertLocal, mergeDewey: mergeDeweyLocal,
+});
+const QUICK_KEY = 'appLibri.quickScan';
+const isQuick = () => { try { return localStorage.getItem(QUICK_KEY) === '1'; } catch { return false; } };
+const setQuick = (on) => { try { localStorage.setItem(QUICK_KEY, on ? '1' : '0'); } catch { /* vale solo per ora */ } };
+/** Lo stesso codice resta inquadrato a lungo: per questo tempo non lo si considera una nuova lettura. */
+const SAME_CODE_MS = 3000;
+
+function paintQueueBadge() {
+  const tab = document.querySelector('.tab[data-tab="scan"]');
+  if (!tab) return;
+  const { total } = queue.counts();
+  if (total) tab.dataset.queue = String(total);
+  else delete tab.dataset.queue;
+}
 
 function h(tag, attrs = {}, text) {
   const el = document.createElement(tag);
@@ -119,15 +138,69 @@ const tabs = {
       },
     };
 
+    // --- Scansione rapida ---
+    let last = { isbn: '', at: 0 };
+    let nextTimer = null;
+    const readNext = (delay) => {
+      clearTimeout(nextTimer);
+      nextTimer = setTimeout(() => camera?.next(), delay);
+    };
+    const enqueue = (text) => {
+      const now = Date.now();
+      if (text === last.isbn && now - last.at < SAME_CODE_MS) {
+        last.at = now;
+        readNext(200);
+        return;
+      }
+      last = { isbn: text, at: now };
+      const { result, isbn, book } = queue.add(text);
+      const message = {
+        added: `✓ ${isbn} in coda: passa al prossimo`,
+        queued: 'Questo è già in coda',
+        owned: `Ce l'hai già: ${book?.title ?? ''}`,
+        invalid: 'Questo codice non è un ISBN',
+      }[result];
+      camera?.setMessage(message, result === 'added' ? 'ok' : 'error');
+      camera?.next({ flash: result === 'added' });
+    };
+
+    let closeQueue = null;
+    const openQueue = () => {
+      camera?.stop();
+      camera = null;
+      closeQueue?.();
+      window.scrollTo?.(0, 0);
+      closeQueue = renderQueue(el, queue, {
+        onScan: backToScan,
+        onOpen: (item) => {
+          closeQueue?.();
+          closeQueue = null;
+          window.scrollTo?.(0, 0);
+          const { genres, dewey } = loadCatalog();
+          renderBookForm(el, item.draft, {
+            genres, dewey, mode: 'new', newId: item.id,
+            onDone: (saved) => {
+              if (saved) queue.remove(item.id);
+              openQueue();
+            },
+          });
+        },
+      });
+    };
+    const stopCounting = queue.subscribe(() => camera?.setQueue(queue.counts()));
+
     const flow = createScanFlow({ call, findOwnedLocal, loadCatalog, ui });
     const mountCamera = () => {
       camera = mountScanView(el, {
-        onBarcode: flow.onBarcode,
-        onTypedIsbn: flow.onBarcode, // stesso percorso di un codice scansionato
+        onBarcode: (text) => (isQuick() ? enqueue(text) : flow.onBarcode(text)),
+        onTypedIsbn: (text) => (isQuick() ? enqueue(text) : flow.onBarcode(text)), // come un codice scansionato
+        onQuickToggle: setQuick,
+        onOpenQueue: openQueue,
+        onRetry: () => { camera?.stop(); mountCamera(); },
         onCoverFrame: flow.onCoverFrame,
         onManual: () => ui.showForm(manualDraft()),
         onModeChange: () => flow.resetCoverFailures(),
-      });
+      }, { quick: isQuick(), queue: queue.counts() });
     };
     mountCamera();
     refreshCatalog(); // aggiorna la copia locale per il controllo "ce l'ho già?"
@@ -144,7 +217,13 @@ const tabs = {
         cameraWasLive = false;
       },
     };
-    return () => camera?.stop();
+    return () => {
+      clearTimeout(nextTimer);
+      stopCounting();
+      closeQueue?.();
+      camera?.stop();
+      camera = null;
+    };
   },
 
   settings(el) {
@@ -288,7 +367,13 @@ export function showTab(name) {
 function start() {
   document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
   const { backendUrl, secret } = getSettings();
-  const first = () => showTab(backendUrl && secret ? 'library' : 'settings');
+  queue.subscribe(paintQueueBadge);
+  paintQueueBadge();
+  const first = () => {
+    showTab(backendUrl && secret ? 'library' : 'settings');
+    queue.wake(); // riprende i codici rimasti in coda
+  };
+  window.addEventListener('online', () => queue.wake());
   // La copia del catalogo (IndexedDB) si carica prima di mostrare la biblioteca.
   const loading = initCatalog();
   if (loading) loading.finally(first);
@@ -297,7 +382,7 @@ function start() {
   // Uscendo dall'app (Home, blocco schermo) la fotocamera si spegne; al ritorno si riaccende.
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) visibility?.hide();
-    else visibility?.show();
+    else { visibility?.show(); queue.wake(); }
   });
 }
 

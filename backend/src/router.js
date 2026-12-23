@@ -451,13 +451,18 @@ export function handle(request, deps) {
     if (!secret || request?.secret !== secret) fail('UNAUTHORIZED', 'Codice segreto non valido');
     const action = actions[request.action];
     if (!action || !Object.prototype.hasOwnProperty.call(actions, request.action)) fail('BAD_REQUEST', 'Azione sconosciuta');
-    const versionBefore = LOCAL_UPDATES.has(request.action) ? safeVersion(deps) : null;
-    const data = action(request.payload ?? {}, deps);
-    if (WROTE[request.action]?.(data)) {
-      try { deps.bumpVersion?.(); } catch { /* al peggio il telefono riscarica tutto */ }
-      const version = LOCAL_UPDATES.has(request.action) && versionBefore ? safeVersion(deps) : null;
-      if (version) Object.assign(data, { versionBefore, version });
-    }
+    const run = () => {
+      const versionBefore = LOCAL_UPDATES.has(request.action) ? safeVersion(deps) : null;
+      const data = action(request.payload ?? {}, deps);
+      if (WROTE[request.action]?.(data)) {
+        try { deps.bumpVersion?.(); } catch { /* al peggio il telefono riscarica tutto */ }
+        const version = LOCAL_UPDATES.has(request.action) && versionBefore ? safeVersion(deps) : null;
+        if (version) Object.assign(data, { versionBefore, version });
+      }
+      return data;
+    };
+    // Salvataggi ed eliminazioni cambiano le righe del foglio: uno alla volta.
+    const data = LOCAL_UPDATES.has(request.action) && deps.withLock ? deps.withLock(run) : run();
     return { ok: true, data };
   } catch (e) {
     if (e instanceof ApiFailure) return { ok: false, error: { code: e.code, message: e.message } };

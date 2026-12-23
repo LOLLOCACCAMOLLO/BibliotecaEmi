@@ -44,7 +44,7 @@ function initialStatus(draft) {
  * @param {HTMLElement} container
  * @param {{book: object, status: object}} draft
  * @param {{genres: string[], coverImageBase64?: string, mode: 'new'|'edit', onDone(book?: object): void,
- *          onCoverChanged?(id: string): void,
+ *          onCoverChanged?(id: string): void, newId?: string,
  *          deps?: {call?: Function, upsertLocal?: Function, removeLocal?: Function, confirm?: Function}}} opts
  * @returns {{applyEnrichment(draft: object): void}}
  */
@@ -63,7 +63,7 @@ export function renderBookForm(container, draft, opts) {
   const status = initialStatus(draft);
   const originAi = opts.mode === 'edit' ? savedSuggestedKeys(book) : [];
   // ID generato sul telefono: un nuovo tentativo dopo un errore di rete non crea un doppione.
-  const newId = opts.mode === 'edit' ? undefined : crypto.randomUUID();
+  const newId = opts.mode === 'edit' ? undefined : opts.newId || crypto.randomUUID();
   const touched = new Set();
   const inputs = {};
   const rows = {};

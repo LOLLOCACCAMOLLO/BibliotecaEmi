@@ -22,8 +22,10 @@ function h(tag, attrs = {}, text) {
  * @param {HTMLElement} container
  * @param {{onBarcode(text: string): void, onCoverFrame(jpegBase64: string): void, onManual(): void,
  *          onTypedIsbn(isbn: string): void,
- *          onModeChange?(mode: 'code'|'cover'): void}} handlers
- * @param {{tracker?: object}} [opts]
+ *          onModeChange?(mode: 'code'|'cover'): void, onRetry?(): void,
+ *          onQuickToggle?(on: boolean): void, onOpenQueue?(): void}} handlers
+ * @param {{tracker?: object, quick?: boolean, queue?: {total: number, ready: number}}} [opts]
+ *   quick: scansione rapida accesa · queue: libri già in coda
  */
 export function mountScanView(container, handlers, opts = {}) {
   let mode = 'code';
@@ -50,7 +52,10 @@ export function mountScanView(container, handlers, opts = {}) {
   const btnCode = h('button', { type: 'button', class: 'on' }, 'Codice');
   const btnCover = h('button', { type: 'button' }, 'Copertina');
   sw.append(btnCode, btnCover);
-  root.append(video, frame, msg, manual, typeIsbn, switchLens, infoBtn, diag, sw);
+  const quickBtn = h('button', { type: 'button', class: 'quick', role: 'switch', 'aria-checked': String(Boolean(opts.quick)) });
+  quickBtn.append(h('span', { class: 'knob', 'aria-hidden': 'true' }), h('span', {}, 'Scansione rapida'));
+  const queueBtn = h('button', { type: 'button', class: 'queue-btn' });
+  root.append(video, frame, msg, manual, typeIsbn, switchLens, queueBtn, infoBtn, diag, quickBtn, sw);
   container.append(root);
 
   const small = document.createElement('canvas');
@@ -60,6 +65,12 @@ export function mountScanView(container, handlers, opts = {}) {
     msg.textContent = text;
     msg.className = 'msg' + (kind ? ` ${kind}` : '');
   }
+
+  function setQueue({ total, ready }) {
+    queueBtn.hidden = !total;
+    queueBtn.textContent = `📋 Coda: ${total}${ready ? ` · ${ready} ${ready === 1 ? 'pronta' : 'pronte'}` : ''}`;
+  }
+  setQueue(opts.queue ?? { total: 0, ready: 0 });
 
   function stopDetectors() {
     controls?.stop();
@@ -119,6 +130,7 @@ export function mountScanView(container, handlers, opts = {}) {
     mode = next;
     btnCode.classList.toggle('on', mode === 'code');
     btnCover.classList.toggle('on', mode === 'cover');
+    quickBtn.hidden = mode !== 'code'; // la coda vale per i codici a barre
     setMessage(HINT_MSG[mode]);
     paused = false;
     handlers.onModeChange?.(mode);
@@ -215,12 +227,12 @@ export function mountScanView(container, handlers, opts = {}) {
     const text = err?.name === 'NotAllowedError' ? PERMISSION_MSG : 'Fotocamera non disponibile su questo dispositivo.';
     box.append(h('p', {}, text));
     const retry = h('button', { type: 'button', class: 'btn' }, 'Riprova');
-    retry.addEventListener('click', () => mountScanView(container, handlers, opts));
+    retry.addEventListener('click', () => (handlers.onRetry ? handlers.onRetry() : mountScanView(container, handlers, opts)));
     const manualBtn = h('button', { type: 'button', class: 'btn secondary' }, 'Inserisci a mano');
     manualBtn.addEventListener('click', () => handlers.onManual());
     const typeBtn = h('button', { type: 'button', class: 'btn secondary' }, 'Digita ISBN');
     typeBtn.addEventListener('click', () => openIsbnEntry(box, { onSubmit: (isbn) => handlers.onTypedIsbn(isbn), onCancel: () => {} }));
-    box.append(retry, manualBtn, typeBtn);
+    box.append(retry, manualBtn, typeBtn, queueBtn);
     root.append(box);
     root.classList.add('scan-error');
   }
@@ -228,6 +240,13 @@ export function mountScanView(container, handlers, opts = {}) {
   btnCode.addEventListener('click', () => setMode('code'));
   btnCover.addEventListener('click', () => setMode('cover'));
   manual.addEventListener('click', () => handlers.onManual());
+  quickBtn.addEventListener('click', () => {
+    const on = quickBtn.getAttribute('aria-checked') !== 'true';
+    quickBtn.setAttribute('aria-checked', String(on));
+    setMessage(on ? 'Inquadra un codice dopo l\'altro' : HINT_MSG.code);
+    handlers.onQuickToggle?.(on);
+  });
+  queueBtn.addEventListener('click', () => handlers.onOpenQueue?.());
   let entry = null;
   typeIsbn.addEventListener('click', () => {
     if (entry) return;
@@ -247,6 +266,16 @@ export function mountScanView(container, handlers, opts = {}) {
 
   return {
     setMessage,
+    setQueue,
+    /** Torna subito a leggere lasciando il messaggio; flash: lampo verde sulla cornice. */
+    next({ flash = false } = {}) {
+      if (flash) {
+        frame.classList.remove('hit');
+        void frame.offsetWidth; // fa ripartire l'animazione
+        frame.classList.add('hit');
+      }
+      paused = false;
+    },
     pause() { paused = true; },
     resume() {
       paused = false;

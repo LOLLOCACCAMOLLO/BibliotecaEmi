@@ -169,3 +169,31 @@ h1 .count { font-size: 14px; font-weight: 400; color: var(--muted); }
 .crop-loupe.right { left: auto; right: 0; }
 .crop-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .crop-use { grid-column: 1 / -1; }
+
+/* Scansione rapida e coda */
+.scan .msg.ok { background: rgba(46, 125, 60, .92); }
+.scan .frame.hit { animation: scan-hit .7s ease-out; }
+@keyframes scan-hit { 0% { border-color: #5fe07a; box-shadow: 0 0 0 6px rgba(95, 224, 122, .6); } 100% { box-shadow: 0 0 0 6px rgba(95, 224, 122, 0); } }
+.scan .quick { position: absolute; bottom: 72px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; border: 0; border-radius: 20px; padding: 8px 16px 8px 10px; background: rgba(0,0,0,.6); color: #fff; font-size: 15px; white-space: nowrap; }
+.scan .quick .knob { position: relative; width: 44px; height: 26px; border-radius: 13px; background: #777; transition: background .15s; }
+.scan .quick .knob::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.scan .quick[aria-checked="true"] .knob { background: #34a853; }
+.scan .quick[aria-checked="true"] .knob::after { transform: translateX(18px); }
+.scan .queue-btn { position: absolute; left: 16px; top: calc(env(safe-area-inset-top) + 104px); border: 0; border-radius: 14px; padding: 6px 12px; background: #fff; color: #222; font-size: 13px; font-weight: 600; }
+.scan.scan-error .queue-btn { position: static; margin-top: 12px; }
+.tab { position: relative; }
+.tab[data-queue]::after { content: attr(data-queue); position: absolute; top: -26px; right: 6px; min-width: 20px; padding: 0 5px; border-radius: 10px; background: #2e7d3c; color: #fff; font-size: 12px; line-height: 20px; text-align: center; }
+.queue-note { background: var(--ok-bg); color: var(--ok-ink); border-radius: 10px; padding: 10px 12px; }
+.queue-save { margin-bottom: 8px; }
+.queue-list { list-style: none; padding: 0; margin: 12px 0; }
+.queue-row { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--line); }
+.queue-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; border: 0; background: none; padding: 10px 0; text-align: left; color: inherit; }
+.queue-main .cov { flex: none; width: 40px; height: 60px; border-radius: 3px; background: #d9c7b0 center/cover no-repeat; }
+.queue-main .info { display: flex; flex-direction: column; min-width: 0; }
+.queue-main .t { font-weight: 600; font-size: 15px; line-height: 1.25; }
+.queue-main .s, .queue-main .state { font-size: 13px; color: var(--muted); }
+.queue-main .state.good { color: var(--ok-ink); }
+.queue-main .state.warn { color: #8a5a00; }
+.queue-main .state.bad { color: var(--missing); }
+.queue-retry { border: 0; border-radius: 12px; padding: 8px 12px; background: var(--chip); font-size: 13px; }
+.queue-remove { border: 0; background: none; color: var(--muted); width: 44px; height: 44px; font-size: 16px; }

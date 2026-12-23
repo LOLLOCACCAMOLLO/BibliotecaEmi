@@ -1,5 +1,5 @@
 // Entrypoint Apps Script: doPost(e). Impacchettato da esbuild in backend/dist/Code.js.
-/* global PropertiesService, SpreadsheetApp, UrlFetchApp, DriveApp, Utilities, ContentService */
+/* global PropertiesService, SpreadsheetApp, UrlFetchApp, DriveApp, Utilities, ContentService, LockService */
 import { handle } from './router.js';
 import { readConfig } from './config.js';
 import { SheetRepo } from './sheet-repo.js';
@@ -26,6 +26,18 @@ function buildDeps(config) {
     config,
     catalogVersion: () => version.current(),
     bumpVersion: () => version.bump(),
+    // Un salvataggio alla volta: due insieme sceglierebbero la stessa riga libera e uno andrebbe perso.
+    withLock: (fn) => {
+      const lock = LockService.getScriptLock();
+      lock.waitLock(20000);
+      try {
+        const result = fn();
+        SpreadsheetApp.flush(); // scritto davvero, prima di lasciare il posto al prossimo
+        return result;
+      } finally {
+        lock.releaseLock();
+      }
+    },
     // La scheda dei libri è la prima; "Generi" è cercata per nome.
     // "Dewey" (codice → nome) viene creata la prima volta che serve.
     // "Controlli" (libri già cercati su SBN / chiesti all'AI dal pulsante di completamento) idem.
