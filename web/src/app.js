@@ -33,7 +33,11 @@ function h(tag, attrs = {}, text) {
 function openBook(el, book, back) {
   window.scrollTo?.(0, 0);
   const { genres, dewey } = loadCatalog();
-  renderBookForm(el, { book, status: {} }, { genres, dewey, mode: 'edit', onDone: back });
+  renderBookForm(el, { book, status: {} }, {
+    genres, dewey, mode: 'edit', onDone: back,
+    // Copertina nuova: il colore del dorso si ricalcola.
+    onCoverChanged: (id) => { saveSpineColor(id, ''); spineTried.delete(String(id)); },
+  });
 }
 
 function manualDraft() {

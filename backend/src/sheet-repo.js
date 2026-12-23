@@ -234,6 +234,7 @@ export class SheetRepo {
     if (r < 0) throw new RepoError('NOT_FOUND', 'Libro non trovato');
     const current = this._rowToBook(values[r], colByKey);
     const saved = { ...current, ...stringify(book), id: current.id, addedAt: current.addedAt || this.deps.today() };
+    if (saved.cover !== current.cover) saved.spineColor = ''; // il colore era della vecchia copertina
     this._writeKnown(r + 1, colByKey, saved);
     return saved;
   }

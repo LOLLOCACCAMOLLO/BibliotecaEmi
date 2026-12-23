@@ -203,6 +203,14 @@ describe('colonna facoltativa Colore dorso', () => {
     expect(repo.list().find((x) => x.id === 'b').spineColor).toBe('#aabbcc');
     expect(repo.list().find((x) => x.id === 'c').spineColor).toBe('');
   });
+  test('una copertina nuova azzera il colore della vecchia; le altre modifiche no', () => {
+    const headers = [...HEADERS, 'Colore dorso'];
+    const row = headers.map((h) => ({ ID: 'a', Copertina: 'https://vecchia', 'Colore dorso': '#112233' }[h] ?? ''));
+    const repo = new SheetRepo(sheetWith(headers, [row]), genres(), deps);
+    expect(repo.update({ id: 'a', title: 'T', cover: 'https://vecchia' }).spineColor).toBe('#112233');
+    expect(repo.update({ id: 'a', cover: 'https://nuova' }).spineColor).toBe('');
+    expect(repo.list()[0].spineColor).toBe('');
+  });
 });
 
 describe('updateMany: tanti libri con UNA lettura del foglio', () => {

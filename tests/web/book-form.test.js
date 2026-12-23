@@ -254,3 +254,77 @@ test('un errore di fillDewey in background non disturba', async () => {
   expect(onDone).toHaveBeenCalled();
   expect(el.querySelector('.error').hidden).toBe(true);
 });
+
+describe('Fotografa copertina', () => {
+  const saved = () => draft({ id: 'b1', title: 'Storia del cinema', cover: '' });
+  const shoot = async (el, file = new Blob(['x'], { type: 'image/jpeg' })) => {
+    const inp = el.querySelector('input[type="file"]');
+    Object.defineProperty(inp, 'files', { value: [file], configurable: true });
+    inp.dispatchEvent(new Event('change'));
+    await flush();
+  };
+  const mountPhoto = (d, readPhoto = async () => 'FOTO', opts = {}) => {
+    const call = vi.fn(async (action, p) => ({ book: { ...p.book, cover: 'https://drive/x' } }));
+    const onCoverChanged = vi.fn();
+    const m = mount(d, { mode: 'edit', onCoverChanged, ...opts, deps: { call, upsertLocal: vi.fn(), removeLocal: vi.fn(), confirm: () => true, findOwned: () => null, readPhoto } });
+    return { ...m, call, onCoverChanged };
+  };
+  const submit = async (el) => { el.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true })); await flush(); };
+  const savePayload = (call) => call.mock.calls.find((c) => c[0] === 'save')[1];
+
+  test('apre la fotocamera posteriore', () => {
+    const inp = mountPhoto(saved()).el.querySelector('input[type="file"]');
+    expect(inp.getAttribute('accept')).toBe('image/*');
+    expect(inp.getAttribute('capture')).toBe('environment');
+  });
+
+  test('la foto si vede subito e parte con il salvataggio', async () => {
+    const { el, call, onCoverChanged } = mountPhoto(saved());
+    await shoot(el);
+    expect(el.querySelector('.cov').style.backgroundImage).toContain('FOTO');
+    expect(call).not.toHaveBeenCalled();
+    await submit(el);
+    expect(savePayload(call).coverImageBase64).toBe('FOTO');
+    expect(savePayload(call).book.cover).toBe('');
+    expect(onCoverChanged).toHaveBeenCalledWith('b1');
+  });
+
+  test('sostituisce una copertina esistente e azzera il colore del dorso', async () => {
+    const d = saved(); d.book.cover = 'https://sbagliata'; d.book.spineColor = '#112233';
+    const { el, call } = mountPhoto(d);
+    await shoot(el);
+    expect(el.querySelector('.cov').style.backgroundImage).toContain('FOTO');
+    await submit(el);
+    expect(savePayload(call).book.cover).toBe('');
+    expect(savePayload(call).book.spineColor).toBe('');
+    expect(savePayload(call).coverImageBase64).toBe('FOTO');
+  });
+
+  test('senza foto la copertina esistente resta e il colore non si ricalcola', async () => {
+    const d = saved(); d.book.cover = 'https://giusta';
+    const { el, call, onCoverChanged } = mountPhoto(d);
+    await submit(el);
+    expect(savePayload(call).book.cover).toBe('https://giusta');
+    expect(savePayload(call).coverImageBase64).toBeUndefined();
+    expect(onCoverChanged).not.toHaveBeenCalled();
+  });
+
+  test('foto illeggibile: messaggio, copertina invariata, si può salvare', async () => {
+    const d = saved(); d.book.cover = 'https://giusta';
+    const { el, call } = mountPhoto(d, async () => { throw new Error('x'); });
+    await shoot(el);
+    expect(el.querySelector('.error').hidden).toBe(false);
+    expect(el.querySelector('.save').disabled).toBe(false);
+    await submit(el);
+    expect(savePayload(call).book.cover).toBe('https://giusta');
+  });
+
+  test('l\'arricchimento in ritardo non copre la foto', async () => {
+    const { el, api, call } = mountPhoto(saved());
+    await shoot(el);
+    api.applyEnrichment({ book: { cover: 'https://archivio' }, status: {} });
+    expect(el.querySelector('.cov').style.backgroundImage).toContain('FOTO');
+    await submit(el);
+    expect(savePayload(call).book.cover).toBe('');
+  });
+});

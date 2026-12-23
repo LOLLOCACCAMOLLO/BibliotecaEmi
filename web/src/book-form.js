@@ -3,6 +3,7 @@ import { EDITABLE_KEYS, HEADER_BY_KEY, KEY_BY_HEADER } from '../../shared/fields
 import { call as realCall } from './api.js';
 import { upsertLocal as realUpsert, removeLocal as realRemove, findOwnedLocal, mergeDeweyLocal } from './catalog-cache.js';
 import { deweyChain } from '../../shared/dewey.js';
+import { readCoverPhoto } from './cover-photo.js';
 
 const LABELS = { ...HEADER_BY_KEY, title: 'Titolo' };
 const NUMERIC = ['year', 'pages'];
@@ -43,6 +44,7 @@ function initialStatus(draft) {
  * @param {HTMLElement} container
  * @param {{book: object, status: object}} draft
  * @param {{genres: string[], coverImageBase64?: string, mode: 'new'|'edit', onDone(book?: object): void,
+ *          onCoverChanged?(id: string): void,
  *          deps?: {call?: Function, upsertLocal?: Function, removeLocal?: Function, confirm?: Function}}} opts
  * @returns {{applyEnrichment(draft: object): void}}
  */
@@ -54,6 +56,7 @@ export function renderBookForm(container, draft, opts) {
     confirm: (m) => window.confirm(m),
     findOwned: findOwnedLocal,
     mergeDewey: mergeDeweyLocal,
+    readPhoto: readCoverPhoto,
     ...(opts.deps ?? {}),
   };
   const book = { ...draft.book };
@@ -75,6 +78,13 @@ export function renderBookForm(container, draft, opts) {
   head.append(headTitle, headAuthor);
   const badge = badgeText(book.source);
   if (badge) head.append(h('div', { class: 'badge' }, badge));
+  // Foto scattata qui: ha la precedenza sulla copertina degli archivi, che può mancare o essere sbagliata.
+  let photo = '';
+  const photoLabel = h('label', { class: 'cover-photo' });
+  const photoText = h('span', {}, '📷 Fotografa copertina');
+  const photoInput = h('input', { type: 'file', accept: 'image/*', capture: 'environment' });
+  photoLabel.append(photoText, photoInput);
+  head.append(photoLabel);
   top.append(cov, head);
   const errorBox = h('div', { class: 'error', role: 'alert', hidden: '' });
   form.append(top, errorBox);
@@ -82,7 +92,8 @@ export function renderBookForm(container, draft, opts) {
   function refreshHead() {
     headTitle.textContent = book.title || 'Nuovo libro';
     headAuthor.textContent = book.author || '';
-    if (opts.coverImageBase64 && !book.cover) cov.style.backgroundImage = `url("data:image/jpeg;base64,${opts.coverImageBase64}")`;
+    if (photo) cov.style.backgroundImage = `url("data:image/jpeg;base64,${photo}")`;
+    else if (opts.coverImageBase64 && !book.cover) cov.style.backgroundImage = `url("data:image/jpeg;base64,${opts.coverImageBase64}")`;
     else if (book.cover) cov.style.backgroundImage = `url("${String(book.cover).replace(/"/g, '%22')}")`;
   }
 
@@ -163,6 +174,23 @@ export function renderBookForm(container, draft, opts) {
     errorBox.scrollIntoView?.({ block: 'center' });
   };
 
+  photoInput.addEventListener('change', async () => {
+    const file = photoInput.files?.[0];
+    if (!file) return;
+    errorBox.hidden = true;
+    saveBtn.disabled = true; // non si salva a metà: la foto andrebbe persa
+    try {
+      photo = await deps.readPhoto(file);
+      photoText.textContent = '📷 Rifai la foto';
+      refreshHead();
+    } catch {
+      showError('Non riesco a leggere la foto: riprova');
+    } finally {
+      saveBtn.disabled = false;
+      photoInput.value = ''; // così si può riprovare anche con la stessa foto
+    }
+  });
+
   // Invio/Vai sulla tastiera iOS: passa al campo successivo, non salva (eviterebbe la revisione).
   form.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;
@@ -190,12 +218,19 @@ export function renderBookForm(container, draft, opts) {
     const payload = { book: { ...book, source: book.source || 'Manuale' }, suggested };
     if (newId) payload.newId = newId;
     if (opts.coverImageBase64) payload.coverImageBase64 = opts.coverImageBase64;
+    if (photo) {
+      // Il servizio salva la foto su Drive solo se la copertina è vuota; il colore del dorso era della vecchia.
+      payload.coverImageBase64 = photo;
+      payload.book.cover = '';
+      payload.book.spineColor = '';
+    }
     saveBtn.disabled = true;
     const label = saveBtn.textContent;
     saveBtn.textContent = 'Salvataggio…';
     try {
       const res = await deps.call('save', payload);
       deps.upsertLocal(res.book, res);
+      if (photo && res.book?.id) opts.onCoverChanged?.(res.book.id);
       // Nomi della gerarchia Dewey: in background, senza far aspettare il salvataggio.
       if (res.book?.dewey) Promise.resolve().then(() => deps.call('fillDewey', { codes: [res.book.dewey] })).catch(() => {});
       opts.onDone(res.book);
