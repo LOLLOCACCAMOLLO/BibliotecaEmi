@@ -180,7 +180,9 @@ export function renderBookForm(container, draft, opts) {
     errorBox.hidden = true;
     saveBtn.disabled = true; // non si salva a metà: la foto andrebbe persa
     try {
-      photo = await deps.readPhoto(file);
+      const shot = await deps.readPhoto(file);
+      if (!shot) return; // ritaglio annullato: resta la copertina di prima
+      photo = shot;
       photoText.textContent = '📷 Rifai la foto';
       refreshHead();
     } catch {

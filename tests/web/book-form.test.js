@@ -319,6 +319,16 @@ describe('Fotografa copertina', () => {
     expect(savePayload(call).book.cover).toBe('https://giusta');
   });
 
+  test('ritaglio annullato: resta tutto com\'era', async () => {
+    const d = saved(); d.book.cover = 'https://giusta';
+    const { el, call } = mountPhoto(d, async () => null);
+    await shoot(el);
+    expect(el.querySelector('.error').hidden).toBe(true);
+    await submit(el);
+    expect(savePayload(call).book.cover).toBe('https://giusta');
+    expect(savePayload(call).coverImageBase64).toBeUndefined();
+  });
+
   test('l\'arricchimento in ritardo non copre la foto', async () => {
     const { el, api, call } = mountPhoto(saved());
     await shoot(el);
